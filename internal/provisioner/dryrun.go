@@ -310,7 +310,13 @@ func (d *dryRunAPI) syntheticUser(realm, username string) (string, bool) {
 
 func (d *dryRunAPI) CreateUser(_ context.Context, realm string, body map[string]any) (string, error) {
 	username, _ := body["username"].(string)
-	slog.Info("DRY-RUN: would create user", "realm", realm, "username", username)
+
+	attrs := []any{"realm", realm, "username", username}
+	if actions, ok := body["requiredActions"]; ok {
+		attrs = append(attrs, "requiredActions", actions)
+	}
+
+	slog.Info("DRY-RUN: would create user", attrs...)
 
 	id := d.newID("user")
 

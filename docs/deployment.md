@@ -336,7 +336,8 @@ doesn't exist in this release, or a typo. It validates:
 - `protocolMapper` on clients and client scopes, against the mapper types the server reports
   for that protocol, which also catches a SAML mapper on an OpenID Connect client;
 - an identity provider's `providerId` and its mappers' types;
-- users' `requiredActions`, against the required actions registered in the `master` realm.
+- users' `requiredActions` and `initialRequiredActions`, against the required actions registered
+  in the `master` realm.
 
 A typo gets a suggestion. Captured against Keycloak 26.6.4; nothing was written:
 

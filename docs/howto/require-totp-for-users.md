@@ -21,6 +21,8 @@ provisioner covers both, since 1.9.0 (2026-08-22).
 - **`requiredActions` replaces.** When a user declares the field, the user's required actions
   become exactly that list; an empty list clears them. Without the field, the user's actions are
   left alone. Under `strategy: create` the list is applied only when the user is created.
+- **`initialRequiredActions` asks once.** Applied only when the user is created, whatever the
+  strategy, so a user who has enrolled is not asked again on the next run.
 - **Seeded credentials are added, never rotated.** The provisioner adds a credential whose
   `type` and `label` the user does not hold yet. A credential with the same pair is left alone,
   even if the secret in the config changed. Nothing is removed.
@@ -55,6 +57,11 @@ realms:
         requiredActions:
           - "CONFIGURE_TOTP"
 ```
+
+With `strategy: update`, `requiredActions` puts `CONFIGURE_TOTP` back on every run, even after
+Bob has enrolled, so Keycloak asks him to configure TOTP again at his next login. To ask only when the
+user is created, declare `initialRequiredActions: ["CONFIGURE_TOTP"]` instead. The two fields are
+mutually exclusive.
 
 ### 2. Seed a known secret for test automation
 

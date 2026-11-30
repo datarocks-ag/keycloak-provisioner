@@ -107,7 +107,8 @@ resource depends on the field. The **On update** column in the tables below uses
 Nothing is ever deleted: no realm, client, role, user, group, scope, flow, provider or
 organization, and no role mapping or membership. The **replaced** fields, `requiredActions: []`, moving a client scope
 between default and optional, and the [management permission](#management-permissions) client
-lists are the only ways a run removes a value. See [How it works](concepts.md) for the model.
+lists are the only ways a run removes a value. A realm's `supportedLocales: []` clears its locales
+the same way. See [How it works](concepts.md) for the model.
 
 ### What `strategy: create` still changes
 
@@ -176,6 +177,11 @@ realms:
     enabled: true
     sslRequired: external
     strategy: update
+    passwordPolicy: "length(12) and hashAlgorithm(argon2)"
+    smtpServer: {...}
+    internationalizationEnabled: true
+    supportedLocales: ["de", "fr", "it"]
+    defaultLocale: "de"
     attributes: {...}
     acrLoaMap: {...}
     clientScopes: [...]
@@ -203,6 +209,11 @@ Every field except `realm` is optional.
 | `resetPasswordAllowed` | bool | set | "Forgot password" link. |
 | `loginWithEmailAllowed` | bool | set | Log in with email address as well as username. |
 | `bruteForceProtected` | bool | set | Brute force detection on or off; the thresholds keep their current values. |
+| `passwordPolicy` | string | set | Keycloak's password policy string, e.g. `length(12) and hashAlgorithm(argon2)`. Replaces the realm's policy; Keycloak rejects an unknown policy (`Password policy not found`). |
+| `smtpServer` | object | merged | Outgoing mail, see [Realm email](#realm-email). |
+| `internationalizationEnabled` | bool | set | Locale selection on login pages, emails and the account console. |
+| `supportedLocales` | list | replaced | Locales offered, e.g. `["de", "fr", "it"]`. `[]` clears them. |
+| `defaultLocale` | string | set | Locale used when the user hasn't chosen one. Must be in `supportedLocales`, which must then be declared too: Keycloak accepts a default outside the list without complaint. |
 | `organizationsEnabled` | bool | set | Keycloak Organizations. Must be `true` when `organizations` is declared. Keycloak 26.0+, `ORGANIZATION` feature. |
 | `attributes` | map of string | merged | Realm attributes, see [Realm attributes](#realm-attributes). |
 | `acrLoaMap` | map of int | merged (as an attribute) | ACR value to Level of Authentication, see [Step-up](#step-up-acrloamap-and-defaultacrvalues). `STEP_UP_AUTHENTICATION` feature. |
@@ -217,8 +228,13 @@ Every field except `realm` is optional.
 | `identityProviders` | list | — | [Identity providers](#identity-providers). |
 | `organizations` | list | — | [Organizations](#organizations). |
 
-With `strategy: create`, an existing realm's own fields (the scalar rows above, `attributes` and
-`acrLoaMap`) are not updated; the list fields are still reconciled resource by resource.
+With `strategy: create`, an existing realm's own fields (the scalar rows above, `smtpServer`,
+`supportedLocales`, `attributes` and `acrLoaMap`) are not updated; the list fields are still
+reconciled resource by resource.
+
+An update logs which of the realm's own fields it changes (`Updating realm … changes=[passwordPolicy
+smtpServer.host]`), also with `--dry-run`. A declared SMTP password always counts as a change,
+since the stored one can't be read back.
 
 ### Realm attributes
 
@@ -234,6 +250,58 @@ the provisioner reads the current attributes and sends the union with your keys 
 don't declare are kept; an attribute is never removed. Omitting `attributes` leaves them alone.
 Keys and values support `${VAR}` expansion; an empty key is rejected
 (`realms[0].attributes: attribute name is required`).
+
+### Realm email
+
+```yaml
+realms:
+  - realm: "portal"
+    smtpServer:
+      host: "email-smtp.eu-central-1.amazonaws.com"
+      port: 587
+      from: "iam@example.com"
+      fromDisplayName: "Example IAM"
+      replyTo: "no-reply@example.com"
+      envelopeFrom: "bounce@example.com"
+      starttls: true
+      ssl: false
+      auth: true
+      user: "${SMTP_USER}"
+      password: "${SMTP_PASSWORD}"
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `host` | string | SMTP server. |
+| `port` | string or int | TCP port, 1–65535; may come from `${VAR}`. |
+| `from` | string | Sender address. Keycloak refuses mail settings without a valid one (`Invalid sender address 'null'`), so declare it, or have it on the server already. |
+| `fromDisplayName` | string | Sender name. |
+| `replyTo` | string | Reply-to address. |
+| `envelopeFrom` | string | Envelope sender (bounce address). |
+| `starttls` | bool | Use STARTTLS. |
+| `ssl` | bool | Use implicit TLS. |
+| `auth` | bool | Authenticate to the server. |
+| `user` | string | Login. Use `${VAR}`. |
+| `password` | string | Password. Use `${VAR}`; see below. |
+
+The fields are merged over the server's mail settings: a field you leave out keeps its current
+value, including settings this table doesn't model (Keycloak's `allowutf8`, for instance). A field
+is never removed. Omitting `smtpServer` leaves the settings alone.
+
+**The password.** Keycloak never returns the stored password, only the mask `**********`, and
+an update that leaves the password out deletes it. So when the config omits `password`:
+
+- if nothing else in `smtpServer` changed, the provisioner doesn't send the mail settings at all,
+  and a password set earlier, or in the admin console, is kept;
+- if something else changed and the server holds a password, the run fails before the realm is
+  written: `realm "portal": smtpServer: changing [host] would make Keycloak discard the stored
+  SMTP password; declare smtpServer.password (e.g. through ${VAR}) to change these fields`.
+  Measured on Keycloak 26.8.2, sending the mask back keeps the password only when every other
+  field is unchanged (26.6.4 keeps it either way), so the change would otherwise leave the realm
+  unable to send mail with nothing reporting it.
+
+A declared `password` is sent on every run with `strategy: update`. `password: "**********"` is
+rejected, since it is the mask and not a password.
 
 ## Client scopes
 
@@ -608,7 +676,8 @@ realms:
 | `emailVerified` | bool | set | |
 | `roles` | object | additive | See [Role assignments](#role-assignments). |
 | `groups` | list | additive | See [Group membership](#group-membership). |
-| `requiredActions` | list | replaced | See [Required actions](#required-actions). |
+| `requiredActions` | list | replaced | See [Required actions](#required-actions). Mutually exclusive with `initialRequiredActions`. |
+| `initialRequiredActions` | list | create-only | Required actions set when the user is created and never again. See [Required actions](#required-actions). |
 | `credentials` | list | additive | See [Credentials](#credentials). |
 
 Walk-through: [Provision users with passwords, roles and groups](howto/provision-users.md).
@@ -651,6 +720,17 @@ Actions Keycloak makes the user complete at the next login.
   (401/403), and with `--skip-version-check`.
 - Empty and duplicate entries are rejected: `….requiredActions[0]: is empty`,
   `….requiredActions[1]: duplicate required action "CONFIGURE_TOTP"`.
+
+`requiredActions` replaces the list on every run, so a user who has enrolled TOTP gets
+`CONFIGURE_TOTP` back on the next one. To ask only once, use `initialRequiredActions`:
+
+```yaml
+        initialRequiredActions: ["CONFIGURE_TOTP"]
+```
+
+It is applied only when the user is created, like `initialPassword`, and never sent afterwards,
+whatever the strategy. Names are checked and validated the same way. Declaring both fields is
+rejected: `….users[0]: requiredActions and initialRequiredActions are mutually exclusive`.
 
 Walk-through: [Require or seed TOTP for users](howto/require-totp-for-users.md).
 
@@ -1073,12 +1153,15 @@ The checks:
   client scopes; usernames; user `id`s across the whole config; group and organization group names among siblings; flow and subflow
   aliases per realm; identity provider aliases; mapper names per owner; organization names;
   domains per organization; credential `type`+`label` per user; required actions per user;
+  supported locales per realm;
   `defaultAcrValues` per client; grantee clients per management permission scope.
-- **Allowed values:** `strategy`; `sslRequired`; client scope `type`; flow and subflow
+- **Allowed values:** `strategy`; `sslRequired`; `smtpServer.port` a TCP port and
+  `smtpServer.password` not the mask `**********`; client scope `type`; flow and subflow
   `providerId`; execution `requirement`; client binding override keys; credential `type` and
   `algorithm`.
 - **Consistency:** `master` only under `masterRealm`; `password` and `initialPassword` mutually
-  exclusive; `serviceAccountRoles` needs `serviceAccountsEnabled: true`;
+  exclusive; `requiredActions` and `initialRequiredActions` mutually exclusive; `defaultLocale` in
+  the declared `supportedLocales`; `serviceAccountRoles` needs `serviceAccountsEnabled: true`;
   `standardTokenExchangeEnabled: true` needs a confidential, non-bearer-only client;
   `organizations` need `organizationsEnabled: true`; a scope not both default and optional; an
   authenticator has no `executions` or `providerId`; `managementPermissions` not `enabled: false`
@@ -1092,7 +1175,7 @@ The checks:
 Validation stops at the first error. A second set of checks runs after connecting, before anything
 is written: the [Keycloak version and features](#keycloak-versions-and-features) the config needs,
 and the names Keycloak must recognise — execution `provider`, `protocolMapper`, identity provider
-`providerId`, `identityProviderMapper` and `requiredActions`. Those provider lists are read from
+`providerId`, `identityProviderMapper`, `requiredActions` and `initialRequiredActions`. Those provider lists are read from
 the master realm; the check is skipped with a warning when the admin account may not read them,
 and entirely with `--skip-version-check`. See [Deployment](deployment.md).
 

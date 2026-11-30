@@ -94,6 +94,8 @@ and Keycloak is changed to match.
 
 - **`requiredActions` on a user** replaces the user's list when the user is created or
   updated. `requiredActions: []` clears it. Leave the field out to keep what the user has.
+  `initialRequiredActions` is the create-only alternative.
+- **A realm's `supportedLocales`**, once declared, replace the realm's list.
 - **An organization's `domains`**, once declared, replace the organization's domain list on
   update. A domain you remove from the list is removed from the organization.
 - **Management permission policies.** For each client and scope in `managementPermissions`,

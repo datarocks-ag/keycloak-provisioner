@@ -362,13 +362,23 @@ func checkRequiredActions(cfg *config.Config, caps Capabilities) []Problem {
 
 	collect := func(prefix string, users []config.User) {
 		for i, u := range users {
-			for j, a := range u.RequiredActions {
-				if a == "" || caps.RequiredActions[a] {
-					continue
-				}
+			lists := []struct {
+				field   string
+				actions []string
+			}{
+				{"requiredActions", u.RequiredActions},
+				{"initialRequiredActions", u.InitialRequiredActions},
+			}
 
-				path := fmt.Sprintf("%s.users[%d].requiredActions[%d]", prefix, i, j)
-				paths[a] = append(paths[a], path)
+			for _, list := range lists {
+				for j, a := range list.actions {
+					if a == "" || caps.RequiredActions[a] {
+						continue
+					}
+
+					path := fmt.Sprintf("%s.users[%d].%s[%d]", prefix, i, list.field, j)
+					paths[a] = append(paths[a], path)
+				}
 			}
 		}
 	}

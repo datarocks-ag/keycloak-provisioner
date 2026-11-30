@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -484,5 +486,173 @@ func TestEnsureRealmUpdateSendsMergedAttributes(t *testing.T) {
 	}
 	if attrs["frontendUrl"] != "https://id.example.com" {
 		t.Errorf("configured attribute missing, got %v", attrs["frontendUrl"])
+	}
+}
+
+func TestBuildRealmBodyPasswordPolicyAndLocalization(t *testing.T) {
+	on := true
+	realm := config.Realm{
+		Realm:                       "test",
+		PasswordPolicy:              "hashAlgorithm(argon2)",
+		InternationalizationEnabled: &on,
+		SupportedLocales:            []string{"de", "fr", "it"},
+		DefaultLocale:               "de",
+	}
+
+	body := buildRealmBody(realm, nil)
+
+	if body["passwordPolicy"] != "hashAlgorithm(argon2)" {
+		t.Errorf("passwordPolicy = %v", body["passwordPolicy"])
+	}
+	if body["internationalizationEnabled"] != true {
+		t.Errorf("internationalizationEnabled = %v", body["internationalizationEnabled"])
+	}
+	if locales, _ := body["supportedLocales"].([]string); !slices.Equal(locales, []string{"de", "fr", "it"}) {
+		t.Errorf("supportedLocales = %v", body["supportedLocales"])
+	}
+	if body["defaultLocale"] != "de" {
+		t.Errorf("defaultLocale = %v", body["defaultLocale"])
+	}
+}
+
+func TestBuildRealmBodyPasswordPolicyAndLocalizationUnsetOmitsKeys(t *testing.T) {
+	body := buildRealmBody(config.Realm{Realm: "test"}, nil)
+
+	for _, key := range []string{"passwordPolicy", "internationalizationEnabled", "supportedLocales", "defaultLocale", "smtpServer"} {
+		if _, ok := body[key]; ok {
+			t.Errorf("%s should not be set when unset", key)
+		}
+	}
+}
+
+func TestBuildRealmBodyEmptySupportedLocalesClears(t *testing.T) {
+	body := buildRealmBody(config.Realm{Realm: "test", SupportedLocales: []string{}}, nil)
+
+	if locales, ok := body["supportedLocales"].([]string); !ok || len(locales) != 0 {
+		t.Errorf("expected an empty supportedLocales to be sent, got %v", body["supportedLocales"])
+	}
+}
+
+func TestRealmChangesReportsOnlyDifferences(t *testing.T) {
+	existing := map[string]any{
+		"realm":            "portal",
+		"enabled":          true,
+		"passwordPolicy":   "length(8)",
+		"supportedLocales": []any{"de", "it", "fr"}, // Keycloak's order is not the config's
+		"attributes":       map[string]any{"a": "1", "b": "2"},
+		"smtpServer":       map[string]any{"host": "h", "password": config.SmtpPasswordMask},
+	}
+	body := map[string]any{
+		"realm":            "portal",
+		"enabled":          true,
+		"passwordPolicy":   "hashAlgorithm(argon2)",
+		"supportedLocales": []string{"de", "fr", "it"},
+		"defaultLocale":    "de",
+		"attributes":       map[string]string{"a": "1", "b": "3"},
+		"smtpServer":       map[string]string{"host": "h", "password": "secret"},
+	}
+
+	got := realmChanges(body, existing)
+	want := []string{"attributes.b", "defaultLocale", "passwordPolicy", "smtpServer.password"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
+func TestEnsureRealmUpdateSendsMergedSmtpServer(t *testing.T) {
+	var mu sync.Mutex
+	var updatedBody map[string]any
+
+	server := testServer(t, map[string]http.HandlerFunc{
+		"GET /admin/realms/{realm}": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]any{
+				"realm":      "test-realm",
+				"smtpServer": map[string]any{"host": "old", "from": "a@example.com"},
+			})
+		},
+		"PUT /admin/realms/{realm}": func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			json.NewDecoder(r.Body).Decode(&updatedBody)
+			w.WriteHeader(http.StatusNoContent)
+		},
+	})
+	defer server.Close()
+
+	realm := config.Realm{Realm: "test-realm", SmtpServer: &config.SmtpServer{Host: "new"}}
+	p := New(newTestClient(t, server.URL), &config.Config{Realms: []config.Realm{realm}})
+
+	if err := p.ensureRealm(context.Background(), realm, "update"); err != nil {
+		t.Fatalf("ensureRealm: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	smtp, _ := updatedBody["smtpServer"].(map[string]any)
+	if smtp["host"] != "new" || smtp["from"] != "a@example.com" {
+		t.Errorf("expected merged smtpServer, got %v", updatedBody["smtpServer"])
+	}
+}
+
+func TestEnsureRealmRefusesSmtpChangeThatDropsPasswordBeforeWriting(t *testing.T) {
+	var updateCalled atomic.Bool
+
+	server := testServer(t, map[string]http.HandlerFunc{
+		"GET /admin/realms/{realm}": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]any{
+				"realm":      "test-realm",
+				"smtpServer": map[string]any{"host": "old", "password": "**********"},
+			})
+		},
+		"PUT /admin/realms/{realm}": func(w http.ResponseWriter, r *http.Request) {
+			updateCalled.Store(true)
+			w.WriteHeader(http.StatusNoContent)
+		},
+	})
+	defer server.Close()
+
+	realm := config.Realm{Realm: "test-realm", SmtpServer: &config.SmtpServer{Host: "new"}}
+	p := New(newTestClient(t, server.URL), &config.Config{Realms: []config.Realm{realm}})
+
+	err := p.ensureRealm(context.Background(), realm, "update")
+	if err == nil || !strings.Contains(err.Error(), `realm "test-realm": smtpServer`) {
+		t.Fatalf("expected the update to be refused, got %v", err)
+	}
+	if updateCalled.Load() {
+		t.Error("the realm must not be written when the update is refused")
+	}
+}
+
+func TestEnsureRealmCreateSendsSmtpServer(t *testing.T) {
+	var mu sync.Mutex
+	var createdBody map[string]any
+
+	server := testServer(t, map[string]http.HandlerFunc{
+		"GET /admin/realms/{realm}": func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		},
+		"POST /admin/realms": func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			json.NewDecoder(r.Body).Decode(&createdBody)
+			w.WriteHeader(http.StatusCreated)
+		},
+	})
+	defer server.Close()
+
+	realm := config.Realm{Realm: "test-realm", SmtpServer: &config.SmtpServer{Host: "h", Password: "p"}}
+	p := New(newTestClient(t, server.URL), &config.Config{Realms: []config.Realm{realm}})
+
+	if err := p.ensureRealm(context.Background(), realm, "update"); err != nil {
+		t.Fatalf("ensureRealm: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	smtp, _ := createdBody["smtpServer"].(map[string]any)
+	if smtp["host"] != "h" || smtp["password"] != "p" {
+		t.Errorf("expected smtpServer on create, got %v", createdBody["smtpServer"])
 	}
 }

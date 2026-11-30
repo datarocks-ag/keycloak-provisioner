@@ -197,3 +197,23 @@ func TestCheckCapabilitiesCoversMasterRealmUsers(t *testing.T) {
 		t.Errorf("unexpected path: %v", problems[0].Paths)
 	}
 }
+
+// TestCheckCapabilitiesRejectsUnknownInitialRequiredAction: the create-only
+// list is dropped by Keycloak the same way, so it is checked the same way.
+func TestCheckCapabilitiesRejectsUnknownInitialRequiredAction(t *testing.T) {
+	caps := testCapabilities()
+	caps.RequiredActions = map[string]bool{"CONFIGURE_TOTP": true}
+
+	cfg := &config.Config{Realms: []config.Realm{{
+		Realm: "test",
+		Users: []config.User{{Username: "bob", InitialRequiredActions: []string{"CONFIGURE_TOPT"}}},
+	}}}
+
+	problems := CheckCapabilities(cfg, caps)
+	if len(problems) != 1 {
+		t.Fatalf("expected one problem, got %v", problems)
+	}
+	if !strings.Contains(problems[0].Paths[0], "users[0].initialRequiredActions[0]") {
+		t.Errorf("unexpected path: %v", problems[0].Paths)
+	}
+}

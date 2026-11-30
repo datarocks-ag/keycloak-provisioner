@@ -30,6 +30,15 @@ func (p *Provisioner) ensureUser(ctx context.Context, realm string, user config.
 	created := false
 
 	if len(existing) == 0 {
+		// Create-only, like initialPassword: the update path never sends
+		// them, so an action the user has completed is not set again.
+		// Validation keeps this exclusive with requiredActions.
+		if user.InitialRequiredActions != nil {
+			slog.Info("Setting initial required actions",
+				"realm", realm, "username", user.Username, "actions", user.InitialRequiredActions)
+			body["requiredActions"] = user.InitialRequiredActions
+		}
+
 		id, err := p.createUser(ctx, realm, user, body)
 		if err != nil {
 			return err
