@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -83,6 +84,25 @@ type Realm struct {
 	// temporarily locks an account after repeated failed logins. The detection
 	// thresholds keep their current values; only the toggle is configurable.
 	BruteForceProtected *bool `yaml:"bruteForceProtected"`
+	// PasswordPolicy is Keycloak's password policy string, such as
+	// "length(12) and hashAlgorithm(argon2)". It replaces the realm's policy;
+	// leave it unset to keep the current one. Keycloak rejects an unknown
+	// policy name.
+	PasswordPolicy string `yaml:"passwordPolicy"`
+	// SmtpServer configures the realm's outgoing mail. Its fields are merged
+	// over the server's settings, so a field the config omits keeps its
+	// current value. See SmtpServer for how the password is handled.
+	SmtpServer *SmtpServer `yaml:"smtpServer"`
+	// InternationalizationEnabled turns on locale selection for the realm's
+	// login pages, emails and account console.
+	InternationalizationEnabled *bool `yaml:"internationalizationEnabled"`
+	// SupportedLocales replaces the realm's supported locales when declared.
+	SupportedLocales []string `yaml:"supportedLocales"`
+	// DefaultLocale is the locale used when the user has not chosen one. It
+	// must be one of SupportedLocales, which must then be declared too:
+	// Keycloak accepts a default outside the supported list without
+	// complaint.
+	DefaultLocale string `yaml:"defaultLocale"`
 	// OrganizationsEnabled toggles Keycloak Organizations for this realm.
 	// Keycloak 26+. Leave unset to keep the realm's current value.
 	OrganizationsEnabled *bool `yaml:"organizationsEnabled"`
@@ -115,6 +135,35 @@ type Realm struct {
 	IdentityProviders []IdentityProvider `yaml:"identityProviders"`
 	Strategy          string             `yaml:"strategy"`
 }
+
+// SmtpServer is a realm's outgoing mail configuration. Keycloak stores every
+// value as a string; the booleans are rendered as "true" or "false".
+//
+// Keycloak never returns the stored password: a read shows SmtpPasswordMask in
+// its place. Omitting Password keeps the stored one, but only as long as no
+// other field changes — Keycloak 26.8 discards the stored password on any
+// other change (26.6 keeps it), so the provisioner refuses such an update
+// instead of silently breaking mail. Declare Password through ${VAR} to change
+// other fields of a server that holds one.
+type SmtpServer struct {
+	Host string `yaml:"host"`
+	// Port is a string so it can come from ${VAR}; it must be a TCP port
+	// number once expanded.
+	Port            string `yaml:"port"`
+	From            string `yaml:"from"`
+	FromDisplayName string `yaml:"fromDisplayName"`
+	ReplyTo         string `yaml:"replyTo"`
+	EnvelopeFrom    string `yaml:"envelopeFrom"`
+	Starttls        *bool  `yaml:"starttls"`
+	Ssl             *bool  `yaml:"ssl"`
+	Auth            *bool  `yaml:"auth"`
+	User            string `yaml:"user"`
+	Password        string `yaml:"password"`
+}
+
+// SmtpPasswordMask is what Keycloak returns in place of a stored SMTP
+// password. It is never a real password, so the config may not declare it.
+const SmtpPasswordMask = "**********"
 
 // validFlowProviderIds is the allowlist of authentication flow types.
 var validFlowProviderIds = map[string]bool{
@@ -507,6 +556,11 @@ type User struct {
 	// Keycloak accepts an unknown action with 204 and then silently drops it,
 	// so the names are checked against the server before anything is written.
 	RequiredActions []string `yaml:"requiredActions"`
+	// InitialRequiredActions are the required actions set when the user is
+	// created, and never afterwards — like InitialPassword. A user who has
+	// since completed CONFIGURE_TOTP is not asked again on the next run.
+	// Mutually exclusive with RequiredActions.
+	InitialRequiredActions []string `yaml:"initialRequiredActions"`
 	// Credentials seeds credentials the user cannot otherwise get from config,
 	// so a realm rebuilds without a manual admin call. Adding is additive: a
 	// credential of the same type is never replaced or removed.
@@ -647,6 +701,9 @@ func expandUsers(users []User) {
 		}
 		for j := range u.RequiredActions {
 			u.RequiredActions[j] = expandEnvVars(u.RequiredActions[j])
+		}
+		for j := range u.InitialRequiredActions {
+			u.InitialRequiredActions[j] = expandEnvVars(u.InitialRequiredActions[j])
 		}
 		for j := range u.Credentials {
 			c := &u.Credentials[j]
@@ -844,6 +901,12 @@ func expandConfig(cfg *Config) {
 		r.DisplayName = expandEnvVars(r.DisplayName)
 		r.SslRequired = normalizeSslRequired(expandEnvVars(r.SslRequired))
 		r.LoginTheme = expandEnvVars(r.LoginTheme)
+		r.PasswordPolicy = expandEnvVars(r.PasswordPolicy)
+		expandSmtpServer(r.SmtpServer)
+		for j := range r.SupportedLocales {
+			r.SupportedLocales[j] = expandEnvVars(r.SupportedLocales[j])
+		}
+		r.DefaultLocale = expandEnvVars(r.DefaultLocale)
 		r.Attributes = expandStringMap(r.Attributes)
 
 		for j := range r.ClientScopes {
@@ -922,6 +985,22 @@ func expandConfig(cfg *Config) {
 			expandGroup(&r.Groups[j])
 		}
 	}
+}
+
+// expandSmtpServer expands env vars in every string field of a realm's mail
+// settings; the password and user are expected to come from ${VAR}.
+func expandSmtpServer(s *SmtpServer) {
+	if s == nil {
+		return
+	}
+	s.Host = expandEnvVars(s.Host)
+	s.Port = expandEnvVars(s.Port)
+	s.From = expandEnvVars(s.From)
+	s.FromDisplayName = expandEnvVars(s.FromDisplayName)
+	s.ReplyTo = expandEnvVars(s.ReplyTo)
+	s.EnvelopeFrom = expandEnvVars(s.EnvelopeFrom)
+	s.User = expandEnvVars(s.User)
+	s.Password = expandEnvVars(s.Password)
 }
 
 // expandGroup recursively expands env vars in a group's string fields and subgroups.
@@ -1082,9 +1161,18 @@ func validate(cfg *Config) error {
 		}
 
 		if err := scanNullBytes(map[string]string{
-			fmt.Sprintf("realms[%d].displayName", i): r.DisplayName,
-			fmt.Sprintf("realms[%d].loginTheme", i):  r.LoginTheme,
+			fmt.Sprintf("realms[%d].displayName", i):    r.DisplayName,
+			fmt.Sprintf("realms[%d].loginTheme", i):     r.LoginTheme,
+			fmt.Sprintf("realms[%d].passwordPolicy", i): r.PasswordPolicy,
 		}); err != nil {
+			return err
+		}
+
+		if err := validateSmtpServer(fmt.Sprintf("realms[%d].smtpServer", i), r.SmtpServer); err != nil {
+			return err
+		}
+
+		if err := validateLocales(fmt.Sprintf("realms[%d]", i), r); err != nil {
 			return err
 		}
 
@@ -1721,7 +1809,15 @@ func validateUsers(prefix string, users []User) error {
 			return fmt.Errorf("%s: password and initialPassword are mutually exclusive", p)
 		}
 
-		if err := validateRequiredActions(p, u.RequiredActions); err != nil {
+		if u.RequiredActions != nil && u.InitialRequiredActions != nil {
+			return fmt.Errorf("%s: requiredActions and initialRequiredActions are mutually exclusive", p)
+		}
+
+		if err := validateRequiredActions(p+".requiredActions", u.RequiredActions); err != nil {
+			return err
+		}
+
+		if err := validateRequiredActions(p+".initialRequiredActions", u.InitialRequiredActions); err != nil {
 			return err
 		}
 
@@ -2142,6 +2238,78 @@ func validateGroups(prefix string, groups []Group) error {
 // credentialTypeOTP is the only credential type the provisioner seeds.
 const credentialTypeOTP = "otp"
 
+// validateSmtpServer checks a realm's mail settings. Whether the merged result
+// is complete — Keycloak refuses a configuration without a valid from address
+// — depends on the server's current values, so that is left to Keycloak.
+func validateSmtpServer(path string, s *SmtpServer) error {
+	if s == nil {
+		return nil
+	}
+
+	if err := scanNullBytes(map[string]string{
+		path + ".host":            s.Host,
+		path + ".port":            s.Port,
+		path + ".from":            s.From,
+		path + ".fromDisplayName": s.FromDisplayName,
+		path + ".replyTo":         s.ReplyTo,
+		path + ".envelopeFrom":    s.EnvelopeFrom,
+		path + ".user":            s.User,
+		path + ".password":        s.Password,
+	}); err != nil {
+		return err
+	}
+
+	if s.Port != "" {
+		port, err := strconv.Atoi(s.Port)
+		if err != nil || port < 1 || port > 65535 {
+			return fmt.Errorf("%s.port: %q is not a TCP port number (1-65535)", path, s.Port)
+		}
+	}
+
+	if s.Password == SmtpPasswordMask {
+		return fmt.Errorf("%s.password: %q is the mask Keycloak shows in place of the stored password, not a password; "+
+			"omit the field to keep the stored one", path, SmtpPasswordMask)
+	}
+
+	return nil
+}
+
+// validateLocales checks a realm's supported and default locales. Keycloak
+// accepts a default locale outside the supported list and then falls back
+// silently, so the check is made here. prefix is the realm's config path.
+func validateLocales(prefix string, r Realm) error {
+	seen := make(map[string]bool, len(r.SupportedLocales))
+
+	for i, l := range r.SupportedLocales {
+		path := fmt.Sprintf("%s.supportedLocales[%d]", prefix, i)
+
+		if l == "" {
+			return fmt.Errorf("%s: is empty", path)
+		}
+		if containsNullByte(l) {
+			return fmt.Errorf("%s: contains null byte", path)
+		}
+		if seen[l] {
+			return fmt.Errorf("%s: duplicate locale %q", path, l)
+		}
+
+		seen[l] = true
+	}
+
+	if r.DefaultLocale == "" {
+		return nil
+	}
+
+	if containsNullByte(r.DefaultLocale) {
+		return fmt.Errorf("%s.defaultLocale: contains null byte", prefix)
+	}
+	if !seen[r.DefaultLocale] {
+		return fmt.Errorf("%s.defaultLocale: %q is not in supportedLocales %v", prefix, r.DefaultLocale, r.SupportedLocales)
+	}
+
+	return nil
+}
+
 // validOTPAlgorithms are the HMAC algorithms Keycloak accepts for a TOTP
 // credential, in the spelling it stores.
 var validOTPAlgorithms = map[string]bool{
@@ -2150,11 +2318,13 @@ var validOTPAlgorithms = map[string]bool{
 	"HmacSHA512": true,
 }
 
-func validateRequiredActions(prefix string, actions []string) error {
+// validateRequiredActions checks a list of required action names. path is
+// the config path of the list itself, e.g. "realms[0].users[1].requiredActions".
+func validateRequiredActions(path string, actions []string) error {
 	seen := make(map[string]bool, len(actions))
 
 	for i, a := range actions {
-		path := fmt.Sprintf("%s.requiredActions[%d]", prefix, i)
+		path := fmt.Sprintf("%s[%d]", path, i)
 
 		if a == "" {
 			return fmt.Errorf("%s: is empty", path)

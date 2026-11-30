@@ -7,7 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No unreleased changes._
+### Added
+
+- Realm `passwordPolicy`, Keycloak's policy string (e.g. `hashAlgorithm(argon2)`, so imported
+  legacy credentials are re-hashed on first login). Set on update.
+- Realm `smtpServer` (`host`, `port`, `from`, `fromDisplayName`, `replyTo`, `envelopeFrom`,
+  `starttls`, `ssl`, `auth`, `user`, `password`), merged over the server's mail settings.
+  A password the config omits is kept as long as nothing else in `smtpServer` changes; a change
+  that would make Keycloak discard it fails the run before the realm is written. Measured on
+  26.8.2, Keycloak drops the stored password whenever another field changes (26.6.4 keeps it).
+- Realm localization: `internationalizationEnabled`, `supportedLocales` (replaced) and
+  `defaultLocale`, which must be one of the declared `supportedLocales`.
+- User `initialRequiredActions`: required actions set when the user is created and never again,
+  so a user who has enrolled TOTP is not asked on the next run. Mutually exclusive with
+  `requiredActions`, and checked against the server's registered actions the same way.
+- A realm update logs the fields it changes (`changes=[…]`), also under `--dry-run`.
+- The new integration tests run against both Keycloak 26.6 (the floor) and 26.8.
 
 ## [1.14.0] — 2026-11-15
 

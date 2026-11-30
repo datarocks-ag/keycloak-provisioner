@@ -2,8 +2,11 @@ package provisioner
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
+	"reflect"
+	"slices"
 
 	"keycloak-provisioner/internal/config"
 )
@@ -16,7 +19,13 @@ func (p *Provisioner) ensureRealm(ctx context.Context, realm config.Realm, strat
 
 	if existing == nil {
 		slog.Info("Creating realm", "realm", realm.Realm)
-		return p.client.CreateRealm(ctx, buildRealmBody(realm, nil))
+
+		body := buildRealmBody(realm, nil)
+		if smtp := buildSmtpServer(realm.SmtpServer, nil); smtp != nil {
+			body["smtpServer"] = smtp
+		}
+
+		return p.client.CreateRealm(ctx, body)
 	}
 
 	if strategy == "create" {
@@ -24,9 +33,19 @@ func (p *Provisioner) ensureRealm(ctx context.Context, realm config.Realm, strat
 		return nil
 	}
 
-	slog.Info("Updating realm", "realm", realm.Realm)
+	body := buildRealmBody(realm, existing)
 
-	return p.client.UpdateRealm(ctx, realm.Realm, buildRealmBody(realm, existing))
+	smtp, err := planSmtpServer(realm.SmtpServer, existing)
+	if err != nil {
+		return fmt.Errorf("realm %q: %w", realm.Realm, err)
+	}
+	if smtp != nil {
+		body["smtpServer"] = smtp
+	}
+
+	slog.Info("Updating realm", "realm", realm.Realm, "changes", realmChanges(body, existing))
+
+	return p.client.UpdateRealm(ctx, realm.Realm, body)
 }
 
 // buildRealmBody builds the realm representation to send to Keycloak. existing
@@ -63,6 +82,20 @@ func buildRealmBody(realm config.Realm, existing map[string]any) map[string]any 
 	}
 	if realm.OrganizationsEnabled != nil {
 		body["organizationsEnabled"] = *realm.OrganizationsEnabled
+	}
+	if realm.PasswordPolicy != "" {
+		body["passwordPolicy"] = realm.PasswordPolicy
+	}
+	if realm.InternationalizationEnabled != nil {
+		body["internationalizationEnabled"] = *realm.InternationalizationEnabled
+	}
+	// Sent only when declared, so an empty list clears the realm's locales
+	// and an omitted one keeps them.
+	if realm.SupportedLocales != nil {
+		body["supportedLocales"] = realm.SupportedLocales
+	}
+	if realm.DefaultLocale != "" {
+		body["defaultLocale"] = realm.DefaultLocale
 	}
 	if attrs := buildRealmAttributes(realm, existing); len(attrs) > 0 {
 		body["attributes"] = attrs
@@ -118,4 +151,84 @@ func (p *Provisioner) ensureMasterRealm(ctx context.Context, mr *config.MasterRe
 	}
 
 	return nil
+}
+
+// realmChanges lists, sorted, the fields of a realm update that differ from
+// the realm's current representation, so the log and a dry run say what an
+// update actually changes rather than only that one is sent.
+//
+// Object fields (attributes, smtpServer) are compared key by key and reported
+// as "field.key". Lists are compared as sets: Keycloak returns
+// supportedLocales in no fixed order. The SMTP password always shows as
+// changed when declared, since the stored one cannot be read back.
+func realmChanges(body, existing map[string]any) []string {
+	changes := []string{}
+
+	for key, value := range body {
+		if key == "realm" {
+			continue
+		}
+
+		want := normalizeJSON(value)
+		have := existing[key]
+
+		if wantObj, ok := want.(map[string]any); ok {
+			haveObj, _ := have.(map[string]any)
+			for sub, v := range wantObj {
+				if !sameJSONValue(v, haveObj[sub]) {
+					changes = append(changes, key+"."+sub)
+				}
+			}
+
+			continue
+		}
+
+		if !sameJSONValue(want, have) {
+			changes = append(changes, key)
+		}
+	}
+
+	slices.Sort(changes)
+
+	return changes
+}
+
+// normalizeJSON round-trips a value through JSON, so a value built in Go
+// compares equal to the same value decoded from a Keycloak response.
+func normalizeJSON(v any) any {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return v
+	}
+
+	var out any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return v
+	}
+
+	return out
+}
+
+// sameJSONValue compares two JSON-decoded values, treating lists as sets and
+// an absent list as an empty one.
+func sameJSONValue(want, have any) bool {
+	wantList, wantIsList := want.([]any)
+	haveList, haveIsList := have.([]any)
+
+	if wantIsList && (haveIsList || have == nil) {
+		return slices.Equal(sortedStrings(wantList), sortedStrings(haveList))
+	}
+
+	return reflect.DeepEqual(want, have)
+}
+
+func sortedStrings(values []any) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		out = append(out, fmt.Sprint(v))
+	}
+
+	slices.Sort(out)
+
+	return out
 }

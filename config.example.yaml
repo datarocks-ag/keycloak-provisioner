@@ -31,6 +31,28 @@ realms:
     # logins. The thresholds keep Keycloak's current values.
     bruteForceProtected: true
 
+    # Password policy, replacing the realm's. hashAlgorithm(argon2) re-hashes
+    # imported legacy credentials on the user's next login.
+    # passwordPolicy: "length(12) and hashAlgorithm(argon2)"
+
+    # Outgoing mail. MERGED over the server's settings. If the server holds a
+    # password and the config omits it, any other change here fails the run,
+    # because Keycloak would discard the stored password.
+    # smtpServer:
+    #   host: "email-smtp.eu-central-1.amazonaws.com"
+    #   port: 587
+    #   from: "iam@example.com"
+    #   replyTo: "no-reply@example.com"
+    #   starttls: true
+    #   auth: true
+    #   user: "${SMTP_USER}"
+    #   password: "${SMTP_PASSWORD}"
+
+    # Localization. defaultLocale must be one of supportedLocales.
+    # internationalizationEnabled: true
+    # supportedLocales: ["de", "fr", "it"]
+    # defaultLocale: "de"
+
     # Override the global strategy for this realm only.
     # strategy: "update"
 
@@ -277,6 +299,13 @@ realms:
     #   # unknown action and silently drops it.
     #   - username: "otp-user"
     #     requiredActions:
+    #       - "CONFIGURE_TOTP"
+    #
+    #   # Or ask only once: initialRequiredActions is applied when the user is
+    #   # created and never again, so an enrolled user is not asked on the
+    #   # next run. Mutually exclusive with requiredActions.
+    #   - username: "otp-once-user"
+    #     initialRequiredActions:
     #       - "CONFIGURE_TOTP"
     #
     #   # Or seed a known TOTP secret, so the realm rebuilds from config with

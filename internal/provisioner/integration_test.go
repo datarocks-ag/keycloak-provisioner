@@ -36,6 +36,11 @@ import (
 // organization groups, so 26.6 is the supported floor.
 const keycloakImage = "keycloak/keycloak:26.6"
 
+// keycloakCurrentImage is the newest release the docker-compose stack runs.
+// Tests for behaviour that changed after the floor run against both; see
+// forEachKeycloak.
+const keycloakCurrentImage = "keycloak/keycloak:26.8"
+
 // The suite shares one Keycloak across every test that targets the supported
 // version. Starting a container per test cost roughly ten seconds each and
 // pushed the package past the ten-minute test timeout in CI, as well as
@@ -57,6 +62,13 @@ var (
 	sharedBaseURL   string
 	sharedTerminate func()
 	sharedErr       error
+
+	// The current release's container, shared the same way and started on
+	// first use by forEachKeycloak.
+	currentOnce      sync.Once
+	currentClient    *client.Client
+	currentTerminate func()
+	currentErr       error
 )
 
 func TestMain(m *testing.M) {
@@ -64,6 +76,9 @@ func TestMain(m *testing.M) {
 
 	if sharedTerminate != nil {
 		sharedTerminate()
+	}
+	if currentTerminate != nil {
+		currentTerminate()
 	}
 
 	os.Exit(code)
@@ -84,6 +99,30 @@ func setupKeycloak(t *testing.T) (*client.Client, func()) {
 	}
 
 	return sharedClient, func() {}
+}
+
+// forEachKeycloak runs fn as a subtest against the supported floor and the
+// current release, for settings whose behaviour differs between them. Both
+// containers are shared across the suite, so each test still needs realms
+// of its own.
+func forEachKeycloak(t *testing.T, fn func(t *testing.T, kc *client.Client)) {
+	t.Helper()
+
+	t.Run("floor", func(t *testing.T) {
+		kc, _ := setupKeycloak(t)
+		fn(t, kc)
+	})
+
+	t.Run("current", func(t *testing.T) {
+		currentOnce.Do(func() {
+			currentClient, _, currentTerminate, currentErr = startKeycloak(keycloakCurrentImage)
+		})
+		if currentErr != nil {
+			t.Fatalf("failed to start the %s container: %v", keycloakCurrentImage, currentErr)
+		}
+
+		fn(t, currentClient)
+	})
 }
 
 // setupKeycloakVersion starts a container of its own, for a test that needs a

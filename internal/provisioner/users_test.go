@@ -1244,3 +1244,71 @@ func TestEnsureUserFixedIDMatchingExistingProceeds(t *testing.T) {
 		t.Error("expected the normal update path to run")
 	}
 }
+
+func TestEnsureUserInitialRequiredActionsSentOnCreate(t *testing.T) {
+	var mu sync.Mutex
+	var createdBody map[string]any
+
+	server := testServer(t, map[string]http.HandlerFunc{
+		"GET /admin/realms/{realm}/users": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode([]map[string]any{})
+		},
+		"POST /admin/realms/{realm}/users": func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			json.NewDecoder(r.Body).Decode(&createdBody)
+			w.Header().Set("Location", r.URL.String()+"/user-uuid-1")
+			w.WriteHeader(http.StatusCreated)
+		},
+	})
+	defer server.Close()
+
+	user := config.User{Username: "admin", InitialRequiredActions: []string{"CONFIGURE_TOTP"}}
+	p := New(newTestClient(t, server.URL), &config.Config{})
+
+	if err := p.ensureUser(context.Background(), "test-realm", user, "update"); err != nil {
+		t.Fatalf("ensureUser: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	actions, _ := createdBody["requiredActions"].([]any)
+	if len(actions) != 1 || actions[0] != "CONFIGURE_TOTP" {
+		t.Errorf("expected requiredActions [CONFIGURE_TOTP] on create, got %v", createdBody["requiredActions"])
+	}
+}
+
+// A user who has completed CONFIGURE_TOTP must not be asked again, so the
+// update leaves requiredActions out entirely.
+func TestEnsureUserInitialRequiredActionsNotSentOnUpdate(t *testing.T) {
+	var mu sync.Mutex
+	var updatedBody map[string]any
+
+	server := testServer(t, map[string]http.HandlerFunc{
+		"GET /admin/realms/{realm}/users": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode([]map[string]any{{"id": "user-uuid-1", "username": "admin"}})
+		},
+		"PUT /admin/realms/{realm}/users/{id}": func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			json.NewDecoder(r.Body).Decode(&updatedBody)
+			w.WriteHeader(http.StatusNoContent)
+		},
+	})
+	defer server.Close()
+
+	user := config.User{Username: "admin", Email: "a@example.com", InitialRequiredActions: []string{"CONFIGURE_TOTP"}}
+	p := New(newTestClient(t, server.URL), &config.Config{})
+
+	if err := p.ensureUser(context.Background(), "test-realm", user, "update"); err != nil {
+		t.Fatalf("ensureUser: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+
+	if _, ok := updatedBody["requiredActions"]; ok {
+		t.Errorf("requiredActions must not be sent on update, got %v", updatedBody["requiredActions"])
+	}
+}
