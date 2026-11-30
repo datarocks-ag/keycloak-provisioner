@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_No unreleased changes._
+
+## [1.15.0] — 2026-11-30
+
+New realm settings for mail, password policy and localization, and
+create-only required actions for users, so the `eldas-portal` realm can be
+provisioned from config (DRC-63). Minor: new config fields only. A config that
+loaded under 1.14 loads and behaves the same.
+
 ### Added
 
 - Realm `passwordPolicy`, Keycloak's policy string (e.g. `hashAlgorithm(argon2)`, so imported
@@ -915,7 +924,8 @@ Initial release.
   (testcontainers-based Keycloak), Trivy scan, GHCR publish, GoReleaser.
 - LICENSE.
 
-[Unreleased]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.14.0...HEAD
+[Unreleased]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.0...HEAD
+[1.15.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.11.0...v1.12.0
