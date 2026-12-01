@@ -385,3 +385,116 @@ realms:
 		}
 	})
 }
+
+// TestIntegrationSmtpTokenSecretIsGuarded: OAuth2 token auth stores a client
+// secret that Keycloak masks and, on 26.8, drops like the password. The
+// config cannot supply it, so a change is refused and the secret survives.
+func TestIntegrationSmtpTokenSecretIsGuarded(t *testing.T) {
+	forEachKeycloak(t, func(t *testing.T, kc *client.Client) {
+		ctx := context.Background()
+
+		if err := provisionYAML(t, kc, "realms:\n  - realm: \"smtp-token-realm\"\n"); err != nil {
+			t.Fatalf("creating realm: %v", err)
+		}
+
+		// Token auth is set in the console, outside the config.
+		if err := kc.UpdateRealm(ctx, "smtp-token-realm", map[string]any{
+			"realm": "smtp-token-realm",
+			"smtpServer": map[string]any{
+				"host": "smtp.example.com", "from": "iam@example.com", "auth": "true", "user": "mailer",
+				"authType": "token", "authTokenUrl": "https://idp.example.com/token",
+				"authTokenScope": "smtp", "authTokenClientId": "mailer", "authTokenClientSecret": "token-secret",
+			},
+		}); err != nil {
+			t.Fatalf("setting token auth: %v", err)
+		}
+
+		if smtpOf(getRealm(t, kc, "smtp-token-realm"))["authTokenClientSecret"] != config.SmtpPasswordMask {
+			t.Skip("this Keycloak does not store a masked authTokenClientSecret")
+		}
+
+		err := provisionYAML(t, kc, `
+realms:
+  - realm: "smtp-token-realm"
+    smtpServer:
+      host: "smtp2.example.com"
+`)
+		if err == nil || !strings.Contains(err.Error(), "discard the stored SMTP authTokenClientSecret") {
+			t.Fatalf("expected the run to be refused, got %v", err)
+		}
+
+		if smtp := smtpOf(getRealm(t, kc, "smtp-token-realm")); smtp["host"] != "smtp.example.com" ||
+			smtp["authTokenClientSecret"] != config.SmtpPasswordMask {
+			t.Errorf("a refused update must leave smtpServer alone: %v", smtp)
+		}
+	})
+}
+
+func TestIntegrationSmtpAuthCanBeTurnedOff(t *testing.T) {
+	t.Setenv("DRC63_SMTP_PASSWORD", "relay-secret")
+
+	forEachKeycloak(t, func(t *testing.T, kc *client.Client) {
+		if err := provisionYAML(t, kc, `
+realms:
+  - realm: "smtp-auth-off-realm"
+    smtpServer:
+      host: "smtp.example.com"
+      from: "iam@example.com"
+      auth: true
+      user: "mailer"
+      password: "${DRC63_SMTP_PASSWORD}"
+`); err != nil {
+			t.Fatalf("first run: %v", err)
+		}
+
+		if err := provisionYAML(t, kc, `
+realms:
+  - realm: "smtp-auth-off-realm"
+    smtpServer:
+      host: "relay.internal"
+      auth: false
+`); err != nil {
+			t.Fatalf("turning auth off: %v", err)
+		}
+
+		smtp := smtpOf(getRealm(t, kc, "smtp-auth-off-realm"))
+		if smtp["host"] != "relay.internal" || smtp["auth"] != "false" {
+			t.Errorf("smtpServer not updated: %v", smtp)
+		}
+		if _, held := smtp["password"]; held {
+			t.Errorf("the password should be gone once auth is off: %v", smtp)
+		}
+	})
+}
+
+func TestIntegrationNarrowingLocalesKeepsADefault(t *testing.T) {
+	forEachKeycloak(t, func(t *testing.T, kc *client.Client) {
+		if err := provisionYAML(t, kc, `
+realms:
+  - realm: "locale-narrow-realm"
+    internationalizationEnabled: true
+    supportedLocales: ["de", "fr", "it"]
+    defaultLocale: "de"
+`); err != nil {
+			t.Fatalf("first run: %v", err)
+		}
+
+		err := provisionYAML(t, kc, `
+realms:
+  - realm: "locale-narrow-realm"
+    displayName: "Narrowed"
+    supportedLocales: ["fr", "it"]
+`)
+		if err == nil || !strings.Contains(err.Error(), `the current defaultLocale "de"`) {
+			t.Fatalf("expected the run to be refused, got %v", err)
+		}
+
+		realm := getRealm(t, kc, "locale-narrow-realm")
+		if realm["displayName"] == "Narrowed" || realm["defaultLocale"] != "de" {
+			t.Errorf("a refused update must not write the realm: %v / %v", realm["displayName"], realm["defaultLocale"])
+		}
+		if got := stringList(realm["supportedLocales"]); !slices.Equal(got, []string{"de", "fr", "it"}) {
+			t.Errorf("supportedLocales changed: %v", got)
+		}
+	})
+}

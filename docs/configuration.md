@@ -213,7 +213,7 @@ Every field except `realm` is optional.
 | `smtpServer` | object | merged | Outgoing mail, see [Realm email](#realm-email). |
 | `internationalizationEnabled` | bool | set | Locale selection on login pages, emails and the account console. |
 | `supportedLocales` | list | replaced | Locales offered, e.g. `["de", "fr", "it"]`. `[]` clears them. |
-| `defaultLocale` | string | set | Locale used when the user hasn't chosen one. Must be in `supportedLocales`, which must then be declared too: Keycloak accepts a default outside the list without complaint. |
+| `defaultLocale` | string | set | Locale used when the user hasn't chosen one. Must be in `supportedLocales`, which must then be declared too: Keycloak accepts a default outside the list without complaint. When `supportedLocales` is declared without `defaultLocale` and drops the realm's current default, the run fails before the realm is written: `the current defaultLocale "de" is not in the declared supportedLocales [fr it]; declare defaultLocale`. |
 | `organizationsEnabled` | bool | set | Keycloak Organizations. Must be `true` when `organizations` is declared. Keycloak 26.0+, `ORGANIZATION` feature. |
 | `attributes` | map of string | merged | Realm attributes, see [Realm attributes](#realm-attributes). |
 | `acrLoaMap` | map of int | merged (as an attribute) | ACR value to Level of Authentication, see [Step-up](#step-up-acrloamap-and-defaultacrvalues). `STEP_UP_AUTHENTICATION` feature. |
@@ -293,12 +293,20 @@ an update that leaves the password out deletes it. So when the config omits `pas
 
 - if nothing else in `smtpServer` changed, the provisioner doesn't send the mail settings at all,
   and a password set earlier, or in the admin console, is kept;
+- if `auth` is being turned off (`auth: false`), the stored password is dropped, since it is no
+  longer needed;
 - if something else changed and the server holds a password, the run fails before the realm is
   written: `realm "portal": smtpServer: changing [host] would make Keycloak discard the stored
   SMTP password; declare smtpServer.password (e.g. through ${VAR}) to change these fields`.
   Measured on Keycloak 26.8.2, sending the mask back keeps the password only when every other
   field is unchanged (26.6.4 keeps it either way), so the change would otherwise leave the realm
   unable to send mail with nothing reporting it.
+
+The same applies to every secret Keycloak masks, notably `authTokenClientSecret` when the realm
+uses OAuth2 token authentication for SMTP (`authType: token`, set in the admin console). The
+config can't declare that secret, so while the server holds one, any other change to `smtpServer`
+fails the run (`… discard the stored SMTP authTokenClientSecret; only smtpServer.password can be
+declared; change these fields in the admin console instead`), unless it turns `auth` off.
 
 A declared `password` is sent on every run with `strategy: update`. `password: "**********"` is
 rejected, since it is the mask and not a password.

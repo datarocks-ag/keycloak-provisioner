@@ -656,3 +656,39 @@ func TestEnsureRealmCreateSendsSmtpServer(t *testing.T) {
 		t.Errorf("expected smtpServer on create, got %v", createdBody["smtpServer"])
 	}
 }
+
+func TestCheckDefaultLocaleKept(t *testing.T) {
+	existing := map[string]any{"realm": "r", "defaultLocale": "de", "supportedLocales": []any{"de", "fr", "it"}}
+
+	tests := []struct {
+		name    string
+		realm   config.Realm
+		wantErr bool
+	}{
+		{"locales not declared", config.Realm{Realm: "r"}, false},
+		{"current default still supported", config.Realm{Realm: "r", SupportedLocales: []string{"de", "fr"}}, false},
+		{"new default declared", config.Realm{Realm: "r", SupportedLocales: []string{"fr"}, DefaultLocale: "fr"}, false},
+		{"current default dropped", config.Realm{Realm: "r", SupportedLocales: []string{"fr", "it"}}, true},
+		{"locales cleared", config.Realm{Realm: "r", SupportedLocales: []string{}}, true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkDefaultLocaleKept(tt.realm, existing)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), `the current defaultLocale "de"`) {
+				t.Errorf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestCheckDefaultLocaleKeptWithoutCurrentDefault(t *testing.T) {
+	realm := config.Realm{Realm: "r", SupportedLocales: []string{"fr"}}
+
+	if err := checkDefaultLocaleKept(realm, map[string]any{"realm": "r"}); err != nil {
+		t.Errorf("a realm without a default must not be refused: %v", err)
+	}
+}

@@ -139,26 +139,39 @@ type Realm struct {
 // SmtpServer is a realm's outgoing mail configuration. Keycloak stores every
 // value as a string; the booleans are rendered as "true" or "false".
 //
-// Keycloak never returns the stored password: a read shows SmtpPasswordMask in
-// its place. Omitting Password keeps the stored one, but only as long as no
-// other field changes — Keycloak 26.8 discards the stored password on any
-// other change (26.6 keeps it), so the provisioner refuses such an update
-// instead of silently breaking mail. Declare Password through ${VAR} to change
-// other fields of a server that holds one.
+// Keycloak never returns a stored secret (the password, or the client secret
+// of OAuth2 token auth): a read shows SmtpPasswordMask in its place. Omitting
+// Password keeps the stored one, but only as long as no other field changes —
+// Keycloak 26.8 discards a stored secret on any other change (26.6 keeps it),
+// so the provisioner refuses such an update instead of silently breaking
+// mail, unless Auth is being turned off. Declare Password through ${VAR} to
+// change other fields of a server that holds one.
 type SmtpServer struct {
+	// Host is the SMTP server's host name.
 	Host string `yaml:"host"`
 	// Port is a string so it can come from ${VAR}; it must be a TCP port
 	// number once expanded.
-	Port            string `yaml:"port"`
-	From            string `yaml:"from"`
+	Port string `yaml:"port"`
+	// From is the sender address. Keycloak refuses mail settings without a
+	// valid one.
+	From string `yaml:"from"`
+	// FromDisplayName is the sender name shown to recipients.
 	FromDisplayName string `yaml:"fromDisplayName"`
-	ReplyTo         string `yaml:"replyTo"`
-	EnvelopeFrom    string `yaml:"envelopeFrom"`
-	Starttls        *bool  `yaml:"starttls"`
-	Ssl             *bool  `yaml:"ssl"`
-	Auth            *bool  `yaml:"auth"`
-	User            string `yaml:"user"`
-	Password        string `yaml:"password"`
+	// ReplyTo is the reply-to address.
+	ReplyTo string `yaml:"replyTo"`
+	// EnvelopeFrom is the envelope sender, where bounces go.
+	EnvelopeFrom string `yaml:"envelopeFrom"`
+	// Starttls upgrades the connection with STARTTLS.
+	Starttls *bool `yaml:"starttls"`
+	// Ssl connects with implicit TLS.
+	Ssl *bool `yaml:"ssl"`
+	// Auth authenticates to the server with User and Password. Turning it
+	// off drops the stored secrets.
+	Auth *bool `yaml:"auth"`
+	// User is the SMTP login.
+	User string `yaml:"user"`
+	// Password is the SMTP password; supply it through ${VAR}.
+	Password string `yaml:"password"`
 }
 
 // SmtpPasswordMask is what Keycloak returns in place of a stored SMTP

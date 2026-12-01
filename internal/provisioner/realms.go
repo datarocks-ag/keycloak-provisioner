@@ -33,6 +33,10 @@ func (p *Provisioner) ensureRealm(ctx context.Context, realm config.Realm, strat
 		return nil
 	}
 
+	if err := checkDefaultLocaleKept(realm, existing); err != nil {
+		return err
+	}
+
 	body := buildRealmBody(realm, existing)
 
 	smtp, err := planSmtpServer(realm.SmtpServer, existing)
@@ -46,6 +50,25 @@ func (p *Provisioner) ensureRealm(ctx context.Context, realm config.Realm, strat
 	slog.Info("Updating realm", "realm", realm.Realm, "changes", realmChanges(body, existing))
 
 	return p.client.UpdateRealm(ctx, realm.Realm, body)
+}
+
+// checkDefaultLocaleKept refuses an update that narrows supportedLocales below
+// the realm's current default locale without declaring a new one. Keycloak
+// accepts a default outside the supported list and falls back silently, so
+// the loader's check of a declared defaultLocale has to be repeated here
+// against the server's.
+func checkDefaultLocaleKept(realm config.Realm, existing map[string]any) error {
+	if realm.SupportedLocales == nil || realm.DefaultLocale != "" {
+		return nil
+	}
+
+	current, _ := existing["defaultLocale"].(string)
+	if current == "" || slices.Contains(realm.SupportedLocales, current) {
+		return nil
+	}
+
+	return fmt.Errorf("realm %q: the current defaultLocale %q is not in the declared supportedLocales %v; "+
+		"declare defaultLocale", realm.Realm, current, realm.SupportedLocales)
 }
 
 // buildRealmBody builds the realm representation to send to Keycloak. existing
