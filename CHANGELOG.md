@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_No unreleased changes._
+
+## [1.15.1] — 2026-12-01
+
+Fixes from a review of 1.15.0's new realm settings: two ways the realm could
+end up broken with nothing reporting it, and one over-strict refusal.
+
 ### Fixed
 
 - `smtpServer`: the OAuth2 token-auth client secret (`authTokenClientSecret`)
@@ -936,7 +943,8 @@ Initial release.
   (testcontainers-based Keycloak), Trivy scan, GHCR publish, GoReleaser.
 - LICENSE.
 
-[Unreleased]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.0...HEAD
+[Unreleased]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.1...HEAD
+[1.15.1]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.0...v1.15.1
 [1.15.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.13.0...v1.14.0
 [1.13.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.12.0...v1.13.0
