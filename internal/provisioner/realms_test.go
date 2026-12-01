@@ -559,6 +559,25 @@ func TestRealmChangesReportsOnlyDifferences(t *testing.T) {
 	}
 }
 
+func TestRealmChangesReportsRemovedSmtpKeys(t *testing.T) {
+	existing := map[string]any{
+		"realm":      "portal",
+		"attributes": map[string]any{"a": "1", "b": "2"},
+		"smtpServer": map[string]any{"host": "h", "auth": "true", "password": config.SmtpPasswordMask},
+	}
+	body := map[string]any{
+		"realm":      "portal",
+		"attributes": map[string]string{"a": "1"},
+		"smtpServer": map[string]string{"host": "h", "auth": "false"},
+	}
+
+	got := realmChanges(body, existing)
+	want := []string{"smtpServer.auth", "smtpServer.password (removed)"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}
+
 func TestEnsureRealmUpdateSendsMergedSmtpServer(t *testing.T) {
 	var mu sync.Mutex
 	var updatedBody map[string]any
@@ -669,7 +688,7 @@ func TestCheckDefaultLocaleKept(t *testing.T) {
 		{"current default still supported", config.Realm{Realm: "r", SupportedLocales: []string{"de", "fr"}}, false},
 		{"new default declared", config.Realm{Realm: "r", SupportedLocales: []string{"fr"}, DefaultLocale: "fr"}, false},
 		{"current default dropped", config.Realm{Realm: "r", SupportedLocales: []string{"fr", "it"}}, true},
-		{"locales cleared", config.Realm{Realm: "r", SupportedLocales: []string{}}, true},
+		{"locales cleared", config.Realm{Realm: "r", SupportedLocales: []string{}}, false},
 	}
 
 	for _, tt := range tests {

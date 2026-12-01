@@ -10,7 +10,10 @@ import (
 	"keycloak-provisioner/internal/config"
 )
 
-const smtpPasswordKey = "password"
+const (
+	smtpPasswordKey    = "password"
+	smtpTokenSecretKey = "authTokenClientSecret"
+)
 
 // buildSmtpServer merges the configured mail settings over current, the
 // realm's smtpServer map as Keycloak returns it (nil for a new realm). It
@@ -62,8 +65,8 @@ func buildSmtpServer(cfg *config.SmtpServer, current map[string]string) map[stri
 // does not supply:
 //   - nothing changed: the map is not sent at all, which keeps every secret
 //     on every version;
-//   - authentication is being turned off: the secret is dropped, since that
-//     is what turning it off means;
+//   - the config turns authentication off (auth: false over a stored "true"):
+//     the secret is dropped, since that is what turning it off means;
 //   - anything else changed: the update is refused, since sending it would
 //     leave the realm unable to send mail without anything reporting it.
 func planSmtpServer(cfg *config.SmtpServer, existing map[string]any) (map[string]string, error) {
@@ -84,7 +87,7 @@ func planSmtpServer(cfg *config.SmtpServer, existing map[string]any) (map[string
 		return merged, nil
 	}
 
-	if merged["auth"] == "false" {
+	if turnsAuthOff(cfg, current) {
 		for _, key := range unsupplied {
 			delete(merged, key)
 		}
@@ -101,20 +104,35 @@ func planSmtpServer(cfg *config.SmtpServer, existing map[string]any) (map[string
 		changed, strings.Join(unsupplied, " and "), hint)
 }
 
-// unsuppliedSecrets returns, sorted, the keys of a merged smtpServer map that
-// still hold the mask: secrets the server stores that the config left alone.
+// unsuppliedSecrets returns, sorted, the secrets in a merged smtpServer map
+// that still hold the mask: secrets the server stores and uses that the
+// config left alone.
+//
+// The token client secret only counts while the realm uses token
+// authentication. Keycloak 26.6 and 26.8 delete it when the realm switches
+// back to basic auth, but one that survived would not be in use, and guarding
+// it would refuse every change, including a declared password.
 func unsuppliedSecrets(merged map[string]string) []string {
 	var keys []string
 
-	for k, v := range merged {
-		if v == config.SmtpPasswordMask {
-			keys = append(keys, k)
-		}
+	if merged[smtpTokenSecretKey] == config.SmtpPasswordMask && merged["authType"] == "token" {
+		keys = append(keys, smtpTokenSecretKey)
+	}
+	if merged[smtpPasswordKey] == config.SmtpPasswordMask {
+		keys = append(keys, smtpPasswordKey)
 	}
 
 	slices.Sort(keys)
 
 	return keys
+}
+
+// turnsAuthOff reports whether the config switches SMTP authentication from on
+// to off. Only that switch drops secrets: Keycloak deletes them when auth goes
+// off, so a realm whose auth is already off holds none, and one that did
+// would have them kept rather than dropped as a side effect of another change.
+func turnsAuthOff(cfg *config.SmtpServer, current map[string]string) bool {
+	return cfg.Auth != nil && !*cfg.Auth && current["auth"] == "true"
 }
 
 // stringMap converts a JSON object of strings, as Keycloak returns smtpServer,

@@ -56,9 +56,10 @@ func (p *Provisioner) ensureRealm(ctx context.Context, realm config.Realm, strat
 // the realm's current default locale without declaring a new one. Keycloak
 // accepts a default outside the supported list and falls back silently, so
 // the loader's check of a declared defaultLocale has to be repeated here
-// against the server's.
+// against the server's. An empty list clears the locales and is let through:
+// no default could be declared for it.
 func checkDefaultLocaleKept(realm config.Realm, existing map[string]any) error {
-	if realm.SupportedLocales == nil || realm.DefaultLocale != "" {
+	if len(realm.SupportedLocales) == 0 || realm.DefaultLocale != "" {
 		return nil
 	}
 
@@ -176,6 +177,11 @@ func (p *Provisioner) ensureMasterRealm(ctx context.Context, mr *config.MasterRe
 	return nil
 }
 
+// replacedObjects are the realm fields Keycloak replaces as a whole on update,
+// so a key the body leaves out is removed from the realm. Other object fields
+// (attributes) are merged before sending and lose nothing.
+var replacedObjects = map[string]bool{"smtpServer": true}
+
 // realmChanges lists, sorted, the fields of a realm update that differ from
 // the realm's current representation, so the log and a dry run say what an
 // update actually changes rather than only that one is sent.
@@ -183,7 +189,9 @@ func (p *Provisioner) ensureMasterRealm(ctx context.Context, mr *config.MasterRe
 // Object fields (attributes, smtpServer) are compared key by key and reported
 // as "field.key". Lists are compared as sets: Keycloak returns
 // supportedLocales in no fixed order. The SMTP password always shows as
-// changed when declared, since the stored one cannot be read back.
+// changed when declared, since the stored one cannot be read back. A key of a
+// replaced object that the update leaves out is reported as
+// "field.key (removed)", e.g. the SMTP secrets dropped when auth is turned off.
 func realmChanges(body, existing map[string]any) []string {
 	changes := []string{}
 
@@ -200,6 +208,14 @@ func realmChanges(body, existing map[string]any) []string {
 			for sub, v := range wantObj {
 				if !sameJSONValue(v, haveObj[sub]) {
 					changes = append(changes, key+"."+sub)
+				}
+			}
+
+			if replacedObjects[key] {
+				for sub := range haveObj {
+					if _, kept := wantObj[sub]; !kept {
+						changes = append(changes, key+"."+sub+" (removed)")
+					}
 				}
 			}
 

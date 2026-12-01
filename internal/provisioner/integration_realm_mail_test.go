@@ -496,5 +496,16 @@ realms:
 		if got := stringList(realm["supportedLocales"]); !slices.Equal(got, []string{"de", "fr", "it"}) {
 			t.Errorf("supportedLocales changed: %v", got)
 		}
+
+		if err := provisionYAML(t, kc, `
+realms:
+  - realm: "locale-narrow-realm"
+    supportedLocales: []
+`); err != nil {
+			t.Fatalf("clearing the locales: %v", err)
+		}
+		if got := stringList(getRealm(t, kc, "locale-narrow-realm")["supportedLocales"]); len(got) != 0 {
+			t.Errorf("supportedLocales not cleared: %v", got)
+		}
 	})
 }
