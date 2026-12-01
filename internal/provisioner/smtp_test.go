@@ -103,3 +103,48 @@ func TestPlanSmtpServerDeclaredPasswordReplacesMask(t *testing.T) {
 		t.Errorf("got %v", got)
 	}
 }
+
+// Keycloak masks the token-auth client secret like the password and, on
+// 26.8.2, drops it the same way when another field changes.
+func TestPlanSmtpServerRefusesChangeThatWouldDropTokenSecret(t *testing.T) {
+	existing := smtpRealm(map[string]any{
+		"host": "h", "auth": "true", "authType": "token", "authTokenClientSecret": config.SmtpPasswordMask,
+	})
+
+	_, err := planSmtpServer(&config.SmtpServer{Host: "h2"}, existing)
+	if err == nil {
+		t.Fatal("expected the update to be refused")
+	}
+	for _, want := range []string{"discard the stored SMTP authTokenClientSecret", "admin console"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not mention %q", err, want)
+		}
+	}
+}
+
+// A declared password does not cover a token secret the server also holds.
+func TestPlanSmtpServerDeclaredPasswordDoesNotCoverTokenSecret(t *testing.T) {
+	existing := smtpRealm(map[string]any{"host": "h", "authTokenClientSecret": config.SmtpPasswordMask})
+
+	if _, err := planSmtpServer(&config.SmtpServer{Host: "h2", Password: "p"}, existing); err == nil {
+		t.Fatal("expected the update to be refused")
+	}
+}
+
+func TestPlanSmtpServerTurningAuthOffDropsStoredSecrets(t *testing.T) {
+	on := false
+	existing := smtpRealm(map[string]any{
+		"host": "h", "auth": "true", "user": "u", "password": config.SmtpPasswordMask,
+		"authTokenClientSecret": config.SmtpPasswordMask,
+	})
+
+	got, err := planSmtpServer(&config.SmtpServer{Host: "relay", Auth: &on}, existing)
+	if err != nil {
+		t.Fatalf("planSmtpServer: %v", err)
+	}
+
+	want := map[string]string{"host": "relay", "auth": "false", "user": "u"}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

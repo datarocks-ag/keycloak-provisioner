@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 
 	"keycloak-provisioner/internal/config"
 )
@@ -53,16 +54,18 @@ func buildSmtpServer(cfg *config.SmtpServer, current map[string]string) map[stri
 // planSmtpServer returns the smtpServer map to send in a realm update, or nil
 // when the update must leave the realm's mail settings alone.
 //
-// Keycloak never returns the stored password, only config.SmtpPasswordMask,
-// and an update that omits the password deletes it. Sending the mask back
-// keeps it, but measured on Keycloak 26.8.2 only when every other field is
-// unchanged; 26.6.4 keeps it either way. So when the config leaves the
-// password out:
-//   - nothing else changed: the map is not sent at all, which keeps the
-//     password on every version;
-//   - something changed and the server holds a password: the update is
-//     refused, since sending it would leave the realm unable to send mail
-//     without anything reporting it.
+// Keycloak never returns a stored SMTP secret — the password, or the token
+// client secret of OAuth2 token auth — only config.SmtpPasswordMask, and an
+// update that omits a secret deletes it. Sending the mask back keeps it, but
+// measured on Keycloak 26.8.2 only when every other field is unchanged;
+// 26.6.4 keeps it either way. So, for a secret the server holds and the config
+// does not supply:
+//   - nothing changed: the map is not sent at all, which keeps every secret
+//     on every version;
+//   - authentication is being turned off: the secret is dropped, since that
+//     is what turning it off means;
+//   - anything else changed: the update is refused, since sending it would
+//     leave the realm unable to send mail without anything reporting it.
 func planSmtpServer(cfg *config.SmtpServer, existing map[string]any) (map[string]string, error) {
 	if cfg == nil {
 		return nil, nil
@@ -71,22 +74,47 @@ func planSmtpServer(cfg *config.SmtpServer, existing map[string]any) (map[string
 	current := stringMap(existing["smtpServer"])
 	merged := buildSmtpServer(cfg, current)
 
-	if cfg.Password != "" {
-		return merged, nil
-	}
-
-	changed := changedKeys(merged, current, smtpPasswordKey)
+	changed := changedKeys(merged, current)
 	if len(changed) == 0 {
 		return nil, nil
 	}
 
-	if _, held := current[smtpPasswordKey]; held {
-		return nil, fmt.Errorf(
-			"smtpServer: changing %v would make Keycloak discard the stored SMTP password; "+
-				"declare smtpServer.password (e.g. through ${VAR}) to change these fields", changed)
+	unsupplied := unsuppliedSecrets(merged)
+	if len(unsupplied) == 0 {
+		return merged, nil
 	}
 
-	return merged, nil
+	if merged["auth"] == "false" {
+		for _, key := range unsupplied {
+			delete(merged, key)
+		}
+
+		return merged, nil
+	}
+
+	hint := "declare smtpServer.password (e.g. through ${VAR}) to change these fields"
+	if !slices.Equal(unsupplied, []string{smtpPasswordKey}) {
+		hint = "only smtpServer.password can be declared; change these fields in the admin console instead"
+	}
+
+	return nil, fmt.Errorf("smtpServer: changing %v would make Keycloak discard the stored SMTP %s; %s",
+		changed, strings.Join(unsupplied, " and "), hint)
+}
+
+// unsuppliedSecrets returns, sorted, the keys of a merged smtpServer map that
+// still hold the mask: secrets the server stores that the config left alone.
+func unsuppliedSecrets(merged map[string]string) []string {
+	var keys []string
+
+	for k, v := range merged {
+		if v == config.SmtpPasswordMask {
+			keys = append(keys, k)
+		}
+	}
+
+	slices.Sort(keys)
+
+	return keys
 }
 
 // stringMap converts a JSON object of strings, as Keycloak returns smtpServer,
@@ -108,14 +136,11 @@ func stringMap(v any) map[string]string {
 }
 
 // changedKeys returns, sorted, the keys whose value differs between want and
-// have, ignoring the given keys.
-func changedKeys(want, have map[string]string, ignore ...string) []string {
+// have.
+func changedKeys(want, have map[string]string) []string {
 	var changed []string
 
 	for k, v := range want {
-		if slices.Contains(ignore, k) {
-			continue
-		}
 		if cur, ok := have[k]; !ok || cur != v {
 			changed = append(changed, k)
 		}

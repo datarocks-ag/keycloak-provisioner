@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No unreleased changes._
+### Fixed
+
+- `smtpServer`: the OAuth2 token-auth client secret (`authTokenClientSecret`)
+  was not guarded like the password. On a realm using token authentication
+  for SMTP, changing any other field made Keycloak 26.8 discard it, silently
+  breaking mail. Every secret Keycloak masks is now guarded; since the config
+  can't declare that one, such a change is refused.
+- `supportedLocales` declared without `defaultLocale` could drop the realm's
+  current default, leaving Keycloak with a default outside the supported list
+  and nothing reporting it. Such an update is now refused before the realm is
+  written.
+- `smtpServer` with `auth: false` is no longer refused on a realm that holds
+  a stored password; the stored secrets are dropped instead.
 
 ## [1.15.0] — 2026-11-30
 
