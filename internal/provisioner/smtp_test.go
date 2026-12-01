@@ -122,19 +122,75 @@ func TestPlanSmtpServerRefusesChangeThatWouldDropTokenSecret(t *testing.T) {
 	}
 }
 
-// A declared password does not cover a token secret the server also holds.
+// A declared password does not cover a token secret the realm uses.
 func TestPlanSmtpServerDeclaredPasswordDoesNotCoverTokenSecret(t *testing.T) {
-	existing := smtpRealm(map[string]any{"host": "h", "authTokenClientSecret": config.SmtpPasswordMask})
+	existing := smtpRealm(map[string]any{
+		"host": "h", "auth": "true", "authType": "token", "authTokenClientSecret": config.SmtpPasswordMask,
+	})
 
 	if _, err := planSmtpServer(&config.SmtpServer{Host: "h2", Password: "p"}, existing); err == nil {
 		t.Fatal("expected the update to be refused")
 	}
 }
 
+// A token secret on a realm that authenticates with a password is not in use,
+// so it must not block changes. (Keycloak deletes it on the switch to basic;
+// this guards against one that survived.)
+func TestPlanSmtpServerIgnoresLeftoverTokenSecret(t *testing.T) {
+	for _, authType := range []string{"", "basic"} {
+		t.Run("authType="+authType, func(t *testing.T) {
+			current := map[string]any{"host": "h", "auth": "true", "authTokenClientSecret": config.SmtpPasswordMask}
+			if authType != "" {
+				current["authType"] = authType
+			}
+
+			got, err := planSmtpServer(&config.SmtpServer{Password: "p"}, smtpRealm(current))
+			if err != nil {
+				t.Fatalf("planSmtpServer: %v", err)
+			}
+			if got["password"] != "p" {
+				t.Errorf("got %v", got)
+			}
+		})
+	}
+}
+
+// Only the known secrets are guarded; another field that happens to read like
+// the mask is ordinary data.
+func TestPlanSmtpServerGuardsOnlyKnownSecrets(t *testing.T) {
+	existing := smtpRealm(map[string]any{"host": "h", "fromDisplayName": config.SmtpPasswordMask})
+
+	got, err := planSmtpServer(&config.SmtpServer{Host: "h2"}, existing)
+	if err != nil {
+		t.Fatalf("planSmtpServer: %v", err)
+	}
+	if got["fromDisplayName"] != config.SmtpPasswordMask {
+		t.Errorf("got %v", got)
+	}
+}
+
+// Only turning auth off drops secrets. A secret on a realm whose auth is
+// already off (Keycloak deletes it, but one could survive) stays guarded.
+func TestPlanSmtpServerAuthAlreadyOffKeepsPasswordGuarded(t *testing.T) {
+	off := false
+	existing := smtpRealm(map[string]any{"host": "h", "auth": "false", "password": config.SmtpPasswordMask})
+
+	for name, cfg := range map[string]*config.SmtpServer{
+		"auth not declared": {Host: "h2"},
+		"auth: false again": {Host: "h2", Auth: &off},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := planSmtpServer(cfg, existing); err == nil {
+				t.Fatal("expected the update to be refused")
+			}
+		})
+	}
+}
+
 func TestPlanSmtpServerTurningAuthOffDropsStoredSecrets(t *testing.T) {
 	on := false
 	existing := smtpRealm(map[string]any{
-		"host": "h", "auth": "true", "user": "u", "password": config.SmtpPasswordMask,
+		"host": "h", "auth": "true", "authType": "token", "user": "u", "password": config.SmtpPasswordMask,
 		"authTokenClientSecret": config.SmtpPasswordMask,
 	})
 
@@ -143,7 +199,7 @@ func TestPlanSmtpServerTurningAuthOffDropsStoredSecrets(t *testing.T) {
 		t.Fatalf("planSmtpServer: %v", err)
 	}
 
-	want := map[string]string{"host": "relay", "auth": "false", "user": "u"}
+	want := map[string]string{"host": "relay", "auth": "false", "authType": "token", "user": "u"}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}

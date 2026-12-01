@@ -19,14 +19,18 @@ end up broken with nothing reporting it, and one over-strict refusal.
 - `smtpServer`: the OAuth2 token-auth client secret (`authTokenClientSecret`)
   was not guarded like the password. On a realm using token authentication
   for SMTP, changing any other field made Keycloak 26.8 discard it, silently
-  breaking mail. Every secret Keycloak masks is now guarded; since the config
-  can't declare that one, such a change is refused.
+  breaking mail. It is now guarded while the realm uses token auth; since the
+  config can't declare it, such a change is refused.
 - `supportedLocales` declared without `defaultLocale` could drop the realm's
   current default, leaving Keycloak with a default outside the supported list
   and nothing reporting it. Such an update is now refused before the realm is
   written.
 - `smtpServer` with `auth: false` is no longer refused on a realm that holds
-  a stored password; the stored secrets are dropped instead.
+  a stored password; the stored secrets are dropped instead, and the change
+  log and `--dry-run` list them as removed. Only switching auth from on to
+  off drops them, and a token client secret is guarded only while the realm
+  uses token auth. Only `password` and `authTokenClientSecret` are treated as
+  secrets.
 
 ## [1.15.0] — 2026-11-30
 
