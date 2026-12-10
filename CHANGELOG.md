@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_No unreleased changes._
+
+## [1.15.2] — 2026-12-10
+
+Fixes a dry run of a new realm that grants one of Keycloak's built-in roles.
+Also makes CI tokens read-only by default.
+
 ### Fixed
 
 - **`--dry-run` of a new realm failed on Keycloak's built-in roles** — granting
@@ -960,7 +967,8 @@ Initial release.
   (testcontainers-based Keycloak), Trivy scan, GHCR publish, GoReleaser.
 - LICENSE.
 
-[Unreleased]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.1...HEAD
+[Unreleased]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.2...HEAD
+[1.15.2]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.1...v1.15.2
 [1.15.1]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.0...v1.15.1
 [1.15.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.14.0...v1.15.0
 [1.14.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.13.0...v1.14.0
