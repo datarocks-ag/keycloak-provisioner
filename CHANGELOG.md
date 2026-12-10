@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`--dry-run` of a new realm failed on Keycloak's built-in roles** — granting
+  a role that Keycloak creates with every realm, such as `realm-management`'s
+  `manage-users`, `account`'s `manage-account` or the realm role
+  `offline_access`, failed the dry run with `… not found`, although the real
+  run succeeds. A realm that would be created now has its built-in clients and
+  roles. Client roles are checked against the same client in the master realm,
+  since the set depends on the Keycloak version. An unknown role still fails
+  the dry run.
+
 ### Changed
 
 - **CI tokens are read-only by default** — workflow jobs get a read-only `GITHUB_TOKEN`; only GoReleaser and a new coverage-badge job on `develop` can write. Jobs running third-party actions (Codecov, Trivy) can no longer push. `.golangci.yml` drops the v1-only `issues.exclude-dirs`, so `golangci-lint config verify` passes. CI only; the binary and image are unchanged.
