@@ -239,6 +239,15 @@ and fails the same way on a config the server can't apply. Keep in mind:
 - **New resources get stand-in ids.** A realm, client, group or user that would be created
   gets an id starting with `dryrun-`, so the steps that depend on it are still reported in
   the same run.
+- **A new realm has its built-in clients and roles.** A realm that would be created is
+  treated as having what Keycloak gives every realm: the clients `realm-management`,
+  `account`, `broker`, `admin-cli`, `account-console` and `security-admin-console`, and the
+  realm roles `offline_access`, `uma_authorization` and `default-roles-<realm>`. So granting
+  `realm-management`'s `manage-users` in a new realm previews like the real run. Which roles
+  those clients carry depends on the Keycloak version (26.8 added the organization roles to
+  `realm-management`), so the dry run checks each one against the same client in the master
+  realm (`master-realm` for `realm-management`). A role that isn't there still fails the
+  dry run.
 - **A new flow is only partly shown.** For a flow that would be created, the preview lists
   the flow and its executions, but not their requirements or execution config: those are
   set by reading the created execution back, which can't happen in a dry run.

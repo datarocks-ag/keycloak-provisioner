@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -11,6 +12,23 @@ import (
 )
 
 const dryRunIDPrefix = "dryrun-"
+
+const (
+	masterRealm                   = "master"
+	masterRealmManagementClientID = "master-realm"
+	realmAdminRole                = "realm-admin"
+)
+
+// builtInClientIDs are the clients Keycloak creates with every realm.
+var builtInClientIDs = []string{
+	"account", "account-console", "admin-cli", "broker", realmManagementClientID, "security-admin-console",
+}
+
+// isBuiltInRealmRole reports whether Keycloak creates the realm role with every
+// realm. These have been the same on every supported version.
+func isBuiltInRealmRole(realm, name string) bool {
+	return name == "offline_access" || name == "uma_authorization" || name == "default-roles-"+realm
+}
 
 // NewDryRunAdapter wraps a KeycloakAPI so that mutating operations are logged
 // at INFO with a "DRY-RUN" marker and skipped. Read operations pass through.
@@ -25,6 +43,9 @@ const dryRunIDPrefix = "dryrun-"
 //   - Drift between current state and config IS visible (real reads pass through).
 //   - Roles created in the same dry-run are tracked, so user role assignments
 //     against newly-created roles do not error.
+//   - A would-be-created realm has Keycloak's built-in clients and roles
+//     (realm-management, account, offline_access, ...), as the real one will.
+//     Built-in client roles are looked up on the same client in master.
 //   - Errors from the wrapped API propagate only for operations that still call it
 //     (pass-through reads); skipped mutating operations always return nil.
 //   - Authentication flows report their creates and the executions that would be
@@ -47,6 +68,7 @@ func NewDryRunAdapter(inner KeycloakAPI) KeycloakAPI {
 		createdOrgMembers:  make(map[orgMemberKey]bool),
 		createdIdPs:        make(map[idpKey]map[string]any),
 		createdPolicies:    make(map[policyKey]map[string]any),
+		builtInClients:     make(map[string]clientKey),
 	}
 }
 
@@ -82,6 +104,7 @@ type dryRunAPI struct {
 	createdOrgMembers  map[orgMemberKey]bool        // organization memberships added this run
 	createdIdPs        map[idpKey]map[string]any    // -> the representation that would have been created
 	createdPolicies    map[policyKey]map[string]any // management permission policies created this run
+	builtInClients     map[string]clientKey         // synthetic uuid -> built-in client of a would-be-created realm
 }
 
 func (d *dryRunAPI) realmIsSynthetic(realm string) bool {
@@ -143,12 +166,13 @@ func (d *dryRunAPI) GetClients(ctx context.Context, realm, clientID string) ([]m
 		return []map[string]any{{"id": uuid, "clientId": clientID}}, nil
 	}
 	if d.realmIsSynthetic(realm) {
-		// Keycloak creates realm-management with every realm, so it exists in
-		// a realm that would be created here. Without this, fine-grained
-		// management permissions could not be reported for a new realm: the
-		// resource server they hang off would look absent.
-		if clientID == realmManagementClientID {
-			return []map[string]any{{"id": d.syntheticRealmManagement(realm), "clientId": clientID}}, nil
+		// Keycloak creates its built-in clients with every realm, so they
+		// exist in a realm that would be created here. Without this, a role
+		// granted from one (realm-management's manage-users, say) or the
+		// fine-grained management permissions hanging off realm-management
+		// could not be reported for a new realm.
+		if slices.Contains(builtInClientIDs, clientID) {
+			return []map[string]any{{"id": d.syntheticBuiltInClient(realm, clientID), "clientId": clientID}}, nil
 		}
 
 		return nil, nil
@@ -156,19 +180,20 @@ func (d *dryRunAPI) GetClients(ctx context.Context, realm, clientID string) ([]m
 	return d.inner.GetClients(ctx, realm, clientID)
 }
 
-// syntheticRealmManagement returns a stable synthetic UUID for a realm's
-// realm-management client, so repeated lookups within one dry-run agree.
-func (d *dryRunAPI) syntheticRealmManagement(realm string) string {
+// syntheticBuiltInClient returns a stable synthetic UUID for a built-in client
+// of a would-be-created realm, so repeated lookups within one dry-run agree.
+func (d *dryRunAPI) syntheticBuiltInClient(realm, clientID string) string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	key := clientKey{realm, realmManagementClientID}
+	key := clientKey{realm, clientID}
 	if uuid, ok := d.createdClients[key]; ok {
 		return uuid
 	}
 
 	uuid := d.newID("client")
 	d.createdClients[key] = uuid
+	d.builtInClients[uuid] = key
 
 	return uuid
 }
@@ -198,9 +223,30 @@ func (d *dryRunAPI) GetRealmRole(ctx context.Context, realm, name string) (map[s
 		return map[string]any{"name": name, "id": id}, nil
 	}
 	if d.realmIsSynthetic(realm) {
-		return nil, nil
+		if !isBuiltInRealmRole(realm, name) {
+			return nil, nil
+		}
+
+		return map[string]any{"name": name, "id": d.syntheticRealmRole(realm, name)}, nil
 	}
 	return d.inner.GetRealmRole(ctx, realm, name)
+}
+
+// syntheticRealmRole returns a stable synthetic id for a built-in realm role of
+// a would-be-created realm.
+func (d *dryRunAPI) syntheticRealmRole(realm, name string) string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	key := realmRoleKey{realm, name}
+	if id, ok := d.createdRealmRoles[key]; ok {
+		return id
+	}
+
+	id := d.newID("realm-role")
+	d.createdRealmRoles[key] = id
+
+	return id
 }
 
 func (d *dryRunAPI) CreateRealmRole(_ context.Context, realm string, body map[string]any) error {
@@ -227,10 +273,66 @@ func (d *dryRunAPI) GetClientRole(ctx context.Context, realm, clientUUID, name s
 	if found {
 		return map[string]any{"name": name, "id": id, "containerId": clientUUID}, nil
 	}
+	d.mu.Lock()
+	builtIn, isBuiltIn := d.builtInClients[clientUUID]
+	d.mu.Unlock()
+	if isBuiltIn {
+		return d.builtInClientRole(ctx, builtIn, clientUUID, name)
+	}
 	if isSyntheticID(clientUUID) || d.realmIsSynthetic(realm) {
 		return nil, nil
 	}
 	return d.inner.GetClientRole(ctx, realm, clientUUID, name)
+}
+
+// builtInClientRole looks up a role of a built-in client in a would-be-created
+// realm. Which roles Keycloak creates depends on its version (26.8 added the
+// organization roles to realm-management), so the answer comes from the same
+// client in the master realm rather than from a list here. Master has no
+// realm-management: its master-realm client carries the same roles, except
+// realm-admin, which every realm-management has.
+func (d *dryRunAPI) builtInClientRole(ctx context.Context, client clientKey, clientUUID, name string) (map[string]any, error) {
+	exists := client.clientID == realmManagementClientID && name == realmAdminRole
+	if !exists {
+		masterClientID := client.clientID
+		if masterClientID == realmManagementClientID {
+			masterClientID = masterRealmManagementClientID
+		}
+
+		role, err := d.lookUpMasterClientRole(ctx, masterClientID, name)
+		if err != nil {
+			return nil, fmt.Errorf("looking up built-in role %q of client %q in the master realm: %w",
+				name, masterClientID, err)
+		}
+		exists = role != nil
+	}
+
+	if !exists {
+		return nil, nil
+	}
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+
+	key := clientRoleKey{client.realm, clientUUID, name}
+	id, ok := d.createdClientRoles[key]
+	if !ok {
+		id = d.newID("client-role")
+		d.createdClientRoles[key] = id
+	}
+
+	return map[string]any{"name": name, "id": id, "containerId": clientUUID}, nil
+}
+
+func (d *dryRunAPI) lookUpMasterClientRole(ctx context.Context, clientID, name string) (map[string]any, error) {
+	clients, err := d.inner.GetClients(ctx, masterRealm, clientID)
+	if err != nil || len(clients) == 0 {
+		return nil, err
+	}
+
+	uuid, _ := clients[0]["id"].(string)
+
+	return d.inner.GetClientRole(ctx, masterRealm, uuid, name)
 }
 
 func (d *dryRunAPI) CreateClientRole(_ context.Context, realm, clientUUID string, body map[string]any) error {

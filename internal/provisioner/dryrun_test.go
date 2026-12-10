@@ -600,3 +600,75 @@ func TestDryRunIdentityProvidersSortedByAlias(t *testing.T) {
 		}
 	}
 }
+
+// A realm that would be created comes with Keycloak's built-in clients and
+// roles, so granting one of them must not fail the dry run.
+func TestDryRunBuiltInRolesOfCreatedRealmArePresent(t *testing.T) {
+	inner := newFakeAPI()
+	inner.clientsByRealm["master"] = []map[string]any{{"id": "master-realm-uuid", "clientId": "master-realm"}}
+	inner.clientRoles["master/master-realm-uuid/manage-users"] = map[string]any{"name": "manage-users"}
+	d := NewDryRunAdapter(inner)
+	ctx := context.Background()
+
+	if err := d.CreateRealm(ctx, map[string]any{"realm": "fresh"}); err != nil {
+		t.Fatal(err)
+	}
+
+	clients, err := d.GetClients(ctx, "fresh", "realm-management")
+	if err != nil || len(clients) != 1 {
+		t.Fatalf("realm-management not present: %v, %v", clients, err)
+	}
+	uuid, _ := clients[0]["id"].(string)
+
+	for _, name := range []string{"manage-users", "realm-admin"} {
+		role, err := d.GetClientRole(ctx, "fresh", uuid, name)
+		if err != nil || role == nil {
+			t.Errorf("built-in role %q not present: %v, %v", name, role, err)
+		}
+	}
+
+	again, _ := d.GetClientRole(ctx, "fresh", uuid, "manage-users")
+	first, _ := d.GetClientRole(ctx, "fresh", uuid, "manage-users")
+	if again["id"] != first["id"] {
+		t.Errorf("synthetic role id not stable: %v vs %v", again["id"], first["id"])
+	}
+
+	if role, _ := d.GetClientRole(ctx, "fresh", uuid, "manage-organizations"); role != nil {
+		t.Errorf("a role master-realm lacks must not be invented: %v", role)
+	}
+
+	for _, name := range []string{"offline_access", "uma_authorization", "default-roles-fresh"} {
+		if role, _ := d.GetRealmRole(ctx, "fresh", name); role == nil {
+			t.Errorf("built-in realm role %q not present", name)
+		}
+	}
+	if role, _ := d.GetRealmRole(ctx, "fresh", "default-roles-master"); role != nil {
+		t.Errorf("another realm's default roles must not be present: %v", role)
+	}
+}
+
+// Other built-in clients take their roles from the same client in master.
+func TestDryRunBuiltInAccountRolesComeFromMaster(t *testing.T) {
+	inner := newFakeAPI()
+	inner.clientsByRealm["master"] = []map[string]any{{"id": "master-account-uuid", "clientId": "account"}}
+	inner.clientRoles["master/master-account-uuid/manage-account"] = map[string]any{"name": "manage-account"}
+	d := NewDryRunAdapter(inner)
+	ctx := context.Background()
+
+	if err := d.CreateRealm(ctx, map[string]any{"realm": "fresh"}); err != nil {
+		t.Fatal(err)
+	}
+
+	clients, _ := d.GetClients(ctx, "fresh", "account")
+	if len(clients) != 1 {
+		t.Fatalf("account not present: %v", clients)
+	}
+	uuid, _ := clients[0]["id"].(string)
+
+	if role, err := d.GetClientRole(ctx, "fresh", uuid, "manage-account"); err != nil || role == nil {
+		t.Errorf("manage-account not present: %v, %v", role, err)
+	}
+	if role, _ := d.GetClientRole(ctx, "fresh", uuid, "no-such-role"); role != nil {
+		t.Errorf("unknown role reported present: %v", role)
+	}
+}
