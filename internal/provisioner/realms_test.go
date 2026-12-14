@@ -711,3 +711,82 @@ func TestCheckDefaultLocaleKeptWithoutCurrentDefault(t *testing.T) {
 		t.Errorf("a realm without a default must not be refused: %v", err)
 	}
 }
+
+func TestBuildRealmBodyEventSettings(t *testing.T) {
+	on := true
+	off := false
+	expiration := int64(604800)
+
+	realm := config.Realm{
+		Realm:                     "test",
+		EventsEnabled:             &on,
+		EventsExpiration:          &expiration,
+		EnabledEventTypes:         []string{"LOGIN", "VERIFY_EMAIL"},
+		AdminEventsEnabled:        &on,
+		AdminEventsDetailsEnabled: &off,
+	}
+
+	body := buildRealmBody(realm, nil)
+
+	if body["eventsEnabled"] != true || body["adminEventsEnabled"] != true || body["adminEventsDetailsEnabled"] != false {
+		t.Errorf("event toggles not sent as declared: %v", body)
+	}
+	if body["eventsExpiration"] != int64(604800) {
+		t.Errorf("eventsExpiration: got %v", body["eventsExpiration"])
+	}
+	if got, _ := body["enabledEventTypes"].([]string); !slices.Equal(got, []string{"LOGIN", "VERIFY_EMAIL"}) {
+		t.Errorf("enabledEventTypes: got %v", body["enabledEventTypes"])
+	}
+}
+
+// Keycloak changes an event setting only when the body carries it, so leaving
+// one out of the config must leave it out of the body.
+func TestBuildRealmBodyOmitsUndeclaredEventSettings(t *testing.T) {
+	body := buildRealmBody(config.Realm{Realm: "test"}, nil)
+
+	for _, key := range []string{"eventsEnabled", "eventsExpiration", "enabledEventTypes", "adminEventsEnabled", "adminEventsDetailsEnabled"} {
+		if _, ok := body[key]; ok {
+			t.Errorf("%s sent although not declared", key)
+		}
+	}
+}
+
+func TestBuildRealmBodySendsAnEmptyEventTypeList(t *testing.T) {
+	body := buildRealmBody(config.Realm{Realm: "test", EnabledEventTypes: []string{}}, nil)
+
+	got, ok := body["enabledEventTypes"].([]string)
+	if !ok || len(got) != 0 {
+		t.Errorf("an empty enabledEventTypes must be sent to reset the list, got %v", body["enabledEventTypes"])
+	}
+}
+
+func TestRealmChangesComparesEventTypesAsASet(t *testing.T) {
+	existing := map[string]any{
+		"realm":             "portal",
+		"eventsEnabled":     true,
+		"eventsExpiration":  float64(604800), // JSON numbers decode as float64
+		"enabledEventTypes": []any{"VERIFY_EMAIL", "LOGIN"},
+	}
+	unchanged := map[string]any{
+		"realm":             "portal",
+		"eventsEnabled":     true,
+		"eventsExpiration":  int64(604800),
+		"enabledEventTypes": []string{"LOGIN", "VERIFY_EMAIL"},
+	}
+
+	if got := realmChanges(unchanged, existing); len(got) != 0 {
+		t.Errorf("unchanged event settings reported as changes: %v", got)
+	}
+
+	changed := map[string]any{
+		"realm":              "portal",
+		"enabledEventTypes":  []string{"LOGIN"},
+		"adminEventsEnabled": true,
+	}
+
+	got := realmChanges(changed, existing)
+	want := []string{"adminEventsEnabled", "enabledEventTypes"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+}

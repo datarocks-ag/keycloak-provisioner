@@ -107,6 +107,23 @@ func buildRealmBody(realm config.Realm, existing map[string]any) map[string]any 
 	if realm.OrganizationsEnabled != nil {
 		body["organizationsEnabled"] = *realm.OrganizationsEnabled
 	}
+	// Keycloak updates each event setting only when the body carries it, so an
+	// undeclared one keeps the realm's value.
+	if realm.EventsEnabled != nil {
+		body["eventsEnabled"] = *realm.EventsEnabled
+	}
+	if realm.EventsExpiration != nil {
+		body["eventsExpiration"] = *realm.EventsExpiration
+	}
+	if realm.EnabledEventTypes != nil {
+		body["enabledEventTypes"] = realm.EnabledEventTypes
+	}
+	if realm.AdminEventsEnabled != nil {
+		body["adminEventsEnabled"] = *realm.AdminEventsEnabled
+	}
+	if realm.AdminEventsDetailsEnabled != nil {
+		body["adminEventsDetailsEnabled"] = *realm.AdminEventsDetailsEnabled
+	}
 	if realm.PasswordPolicy != "" {
 		body["passwordPolicy"] = realm.PasswordPolicy
 	}

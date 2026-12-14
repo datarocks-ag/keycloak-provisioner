@@ -61,6 +61,15 @@ realms:
     # the organizations block below can be used.
     # organizationsEnabled: true
 
+    # Which events the realm stores, for audits or for a service that polls
+    # /events and /admin-events. Each setting left out keeps the realm's value;
+    # enabledEventTypes replaces the list and is checked against the server.
+    # eventsEnabled: true
+    # eventsExpiration: 604800   # seconds
+    # enabledEventTypes: ["LOGIN", "UPDATE_PROFILE", "VERIFY_EMAIL"]
+    # adminEventsEnabled: true
+    # adminEventsDetailsEnabled: false
+
     # Realm attributes. Keys and values support ${VAR} expansion.
     # These are MERGED over the realm's current attributes, so keys managed
     # outside this config are preserved. Omit the block to leave them alone.
