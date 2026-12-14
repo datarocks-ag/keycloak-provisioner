@@ -106,6 +106,24 @@ type Realm struct {
 	// OrganizationsEnabled toggles Keycloak Organizations for this realm.
 	// Keycloak 26+. Leave unset to keep the realm's current value.
 	OrganizationsEnabled *bool `yaml:"organizationsEnabled"`
+	// EventsEnabled makes the realm store user events (logins, profile
+	// updates, ...), so /events returns them. Which ones is EnabledEventTypes.
+	EventsEnabled *bool `yaml:"eventsEnabled"`
+	// EventsExpiration is how long stored user events are kept, in seconds.
+	// Unset keeps the realm's current value.
+	EventsExpiration *int64 `yaml:"eventsExpiration"`
+	// EnabledEventTypes replaces the user event types the realm stores when
+	// declared, e.g. ["LOGIN", "UPDATE_PROFILE"]. Keycloak accepts any string
+	// here and then simply never stores an unknown type, so the names are
+	// checked against the server's list before anything is written. An empty
+	// list makes Keycloak store its default set.
+	EnabledEventTypes []string `yaml:"enabledEventTypes"`
+	// AdminEventsEnabled makes the realm store admin events (changes through
+	// the Admin API and console), so /admin-events returns them.
+	AdminEventsEnabled *bool `yaml:"adminEventsEnabled"`
+	// AdminEventsDetailsEnabled stores the representation sent with each admin
+	// event as well. It can hold personal data and secrets.
+	AdminEventsDetailsEnabled *bool `yaml:"adminEventsDetailsEnabled"`
 	// Attributes are realm-level attributes. They are merged over the realm's
 	// current attributes rather than replacing them, so keys managed outside
 	// this config are preserved. Keys and values support ${VAR} expansion.
@@ -920,6 +938,9 @@ func expandConfig(cfg *Config) {
 			r.SupportedLocales[j] = expandEnvVars(r.SupportedLocales[j])
 		}
 		r.DefaultLocale = expandEnvVars(r.DefaultLocale)
+		for j := range r.EnabledEventTypes {
+			r.EnabledEventTypes[j] = expandEnvVars(r.EnabledEventTypes[j])
+		}
 		r.Attributes = expandStringMap(r.Attributes)
 
 		for j := range r.ClientScopes {
@@ -1186,6 +1207,10 @@ func validate(cfg *Config) error {
 		}
 
 		if err := validateLocales(fmt.Sprintf("realms[%d]", i), r); err != nil {
+			return err
+		}
+
+		if err := validateEvents(fmt.Sprintf("realms[%d]", i), r); err != nil {
 			return err
 		}
 
@@ -2475,6 +2500,31 @@ func validateDefaultAcrValues(prefix string, c Client, realmAcrLoaMap map[string
 		return fmt.Errorf(
 			"%s.defaultAcrValues[%d]: %q is not in the %s; the config declares %s",
 			prefix, i, v, mapName, strings.Join(names, ", "))
+	}
+
+	return nil
+}
+
+// validateEvents checks the realm's event settings for what Keycloak would
+// accept without complaint and then get wrong: an expiration that is not
+// positive, and an empty or repeated event type. Whether a type exists is the
+// server's to say; compat checks it against the server's list.
+func validateEvents(prefix string, r Realm) error {
+	if r.EventsExpiration != nil && *r.EventsExpiration <= 0 {
+		return fmt.Errorf("%s.eventsExpiration: must be a positive number of seconds, got %d", prefix, *r.EventsExpiration)
+	}
+
+	seen := map[string]bool{}
+
+	for j, t := range r.EnabledEventTypes {
+		path := fmt.Sprintf("%s.enabledEventTypes[%d]", prefix, j)
+		if strings.TrimSpace(t) == "" {
+			return fmt.Errorf("%s: event type must not be empty", path)
+		}
+		if seen[t] {
+			return fmt.Errorf("%s: duplicate event type %q", path, t)
+		}
+		seen[t] = true
 	}
 
 	return nil

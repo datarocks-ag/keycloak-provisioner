@@ -57,6 +57,10 @@ type ServerInfo struct {
 	// silently never applies it, so checking up front is the only thing that
 	// catches a typo here.
 	IdentityProviderMappers map[string]bool
+	// EventTypes holds every user event type the server knows. Keycloak
+	// accepts any string in a realm's enabledEventTypes and then never stores
+	// an unknown one, so this is the only place a typo there shows.
+	EventTypes map[string]bool
 }
 
 // Problem is one thing the server cannot satisfy: a capability whose version
@@ -92,6 +96,7 @@ func ReadServerInfo(ctx context.Context, reader ServerInfoReader) (ServerInfo, e
 		ProtocolMappers:         map[string]map[string]bool{},
 		IdentityProviders:       idsFromList(raw["identityProviders"]),
 		IdentityProviderMappers: idsFromSPI(raw, "identity-provider-mapper"),
+		EventTypes:              eventTypesFrom(raw),
 	}
 
 	if system, ok := raw["systemInfo"].(map[string]any); ok {
@@ -339,4 +344,22 @@ func idsFromSPI(raw map[string]any, spi string) map[string]bool {
 	}
 
 	return ids
+}
+
+// eventTypesFrom reads the user event types from the server info's enums,
+// where Keycloak lists them as plain strings. Empty when the server does not
+// say, which turns the check off rather than rejecting every type.
+func eventTypesFrom(raw map[string]any) map[string]bool {
+	types := map[string]bool{}
+
+	enums, _ := raw["enums"].(map[string]any)
+	entries, _ := enums["eventType"].([]any)
+
+	for _, entry := range entries {
+		if name, ok := entry.(string); ok {
+			types[name] = true
+		}
+	}
+
+	return types
 }

@@ -42,6 +42,8 @@ type Capabilities struct {
 	IdentityProviderMappers map[string]bool
 	// RequiredActions holds every required action alias the server registers.
 	RequiredActions map[string]bool
+	// EventTypes holds every user event type the server knows.
+	EventTypes map[string]bool
 }
 
 // known reports whether the capability lists were populated. An empty list
@@ -59,6 +61,7 @@ func ReadCapabilities(ctx context.Context, reader ServerReader, info ServerInfo)
 		ProtocolMappers:         info.ProtocolMappers,
 		IdentityProviders:       info.IdentityProviders,
 		IdentityProviderMappers: info.IdentityProviderMappers,
+		EventTypes:              info.EventTypes,
 	}
 
 	actions, err := reader.GetRequiredActions(ctx, providerRealm)
@@ -102,6 +105,7 @@ func CheckCapabilities(cfg *config.Config, caps Capabilities) []Problem {
 	problems = append(problems, checkIdentityProviders(cfg, caps)...)
 	problems = append(problems, checkIdentityProviderMappers(cfg, caps)...)
 	problems = append(problems, checkRequiredActions(cfg, caps)...)
+	problems = append(problems, checkEventTypes(cfg, caps)...)
 
 	return problems
 }
@@ -317,6 +321,30 @@ func checkIdentityProviders(cfg *config.Config, caps Capabilities) []Problem {
 	}
 
 	return problemsFor(paths, caps.IdentityProviders, "identity provider type")
+}
+
+// checkEventTypes reports enabledEventTypes the server does not know. Keycloak
+// stores an unknown type without complaint and then never records an event of
+// it, so a typo would only show as events that never arrive.
+func checkEventTypes(cfg *config.Config, caps Capabilities) []Problem {
+	if len(caps.EventTypes) == 0 {
+		return nil
+	}
+
+	paths := map[string][]string{}
+
+	for i, realm := range cfg.Realms {
+		for j, t := range realm.EnabledEventTypes {
+			if caps.EventTypes[t] {
+				continue
+			}
+
+			path := fmt.Sprintf("realms[%d].enabledEventTypes[%d]", i, j)
+			paths[t] = append(paths[t], path)
+		}
+	}
+
+	return problemsFor(paths, caps.EventTypes, "event type")
 }
 
 // checkIdentityProviderMappers reports identityProviderMapper values the server

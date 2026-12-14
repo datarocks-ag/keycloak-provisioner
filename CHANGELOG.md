@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-_No unreleased changes._
+### Added
+
+- **Realm event settings** — `eventsEnabled`, `eventsExpiration`,
+  `enabledEventTypes`, `adminEventsEnabled` and `adminEventsDetailsEnabled` on
+  a realm, so a realm can store the user and admin events a service reads from
+  `/events` and `/admin-events`. A setting left out keeps the realm's value;
+  `enabledEventTypes` replaces the list. Keycloak accepts an unknown event type
+  and then never stores it, so the types are checked against the server's list
+  (`/admin/serverinfo`) before anything is written, with a suggestion for a
+  typo. Verified on Keycloak 26.6 and 26.8.
 
 ## [1.15.2] — 2026-12-10
 

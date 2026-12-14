@@ -194,6 +194,11 @@ realms:
     identityProviders: [...]
     organizationsEnabled: true
     organizations: [...]
+    eventsEnabled: true
+    eventsExpiration: 604800
+    enabledEventTypes: ["LOGIN", "UPDATE_PROFILE"]
+    adminEventsEnabled: true
+    adminEventsDetailsEnabled: false
 ```
 
 Every field except `realm` is optional.
@@ -215,6 +220,11 @@ Every field except `realm` is optional.
 | `supportedLocales` | list | replaced | Locales offered, e.g. `["de", "fr", "it"]`. `[]` clears them. |
 | `defaultLocale` | string | set | Locale used when the user hasn't chosen one. Must be in `supportedLocales`, which must then be declared too: Keycloak accepts a default outside the list without complaint. When `supportedLocales` is declared without `defaultLocale` and drops the realm's current default, the run fails before the realm is written: `the current defaultLocale "de" is not in the declared supportedLocales [fr it]; declare defaultLocale`. `supportedLocales: []` is the exception: it clears the list and is let through. |
 | `organizationsEnabled` | bool | set | Keycloak Organizations. Must be `true` when `organizations` is declared. Keycloak 26.0+, `ORGANIZATION` feature. |
+| `eventsEnabled` | bool | set | Store user events, see [Realm events](#realm-events). |
+| `eventsExpiration` | int | set | How long stored user events are kept, in seconds; must be positive. |
+| `enabledEventTypes` | list | replaced | The user event types stored, e.g. `["LOGIN", "UPDATE_PROFILE"]`. Checked against the server's types before anything is written. `[]` makes Keycloak store its default set. |
+| `adminEventsEnabled` | bool | set | Store admin events. |
+| `adminEventsDetailsEnabled` | bool | set | Store the representation sent with each admin event too. |
 | `attributes` | map of string | merged | Realm attributes, see [Realm attributes](#realm-attributes). |
 | `acrLoaMap` | map of int | merged (as an attribute) | ACR value to Level of Authentication, see [Step-up](#step-up-acrloamap-and-defaultacrvalues). `STEP_UP_AUTHENTICATION` feature. |
 | `strategy` | string | — | `update` or `create`, overrides the top-level `strategy` for this realm and everything in it. Not expanded from `${VAR}`. |
@@ -229,7 +239,7 @@ Every field except `realm` is optional.
 | `organizations` | list | — | [Organizations](#organizations). |
 
 With `strategy: create`, an existing realm's own fields (the scalar rows above, `smtpServer`,
-`supportedLocales`, `attributes` and `acrLoaMap`) are not updated; the list fields are still
+`supportedLocales`, `enabledEventTypes`, `attributes` and `acrLoaMap`) are not updated; the list fields are still
 reconciled resource by resource.
 
 An update logs which of the realm's own fields it changes (`Updating realm … changes=[passwordPolicy
@@ -251,6 +261,30 @@ the provisioner reads the current attributes and sends the union with your keys 
 don't declare are kept; an attribute is never removed. Omitting `attributes` leaves them alone.
 Keys and values support `${VAR}` expansion; an empty key is rejected
 (`realms[0].attributes: attribute name is required`).
+
+### Realm events
+
+```yaml
+realms:
+  - realm: "portal"
+    eventsEnabled: true                # user events: GET /admin/realms/portal/events
+    eventsExpiration: 604800           # seconds; here 7 days
+    enabledEventTypes: ["LOGIN", "UPDATE_PROFILE", "UPDATE_EMAIL", "VERIFY_EMAIL"]
+    adminEventsEnabled: true           # admin events: GET /admin/realms/portal/admin-events
+    adminEventsDetailsEnabled: false
+```
+
+A setting left out keeps the realm's current value: Keycloak changes each one only when the
+update carries it. `enabledEventTypes` replaces the realm's list when declared.
+
+Keycloak accepts any string as an event type and then never stores an event of an unknown one,
+so a typo would only show as events that never arrive. The run therefore checks the declared
+types against the ones the server reports (`/admin/serverinfo`, `enums.eventType`) and fails
+before writing anything: `event type "VERIFY_EMIAL" is not available on this server (did you
+mean "VERIFY_EMAIL"?)`.
+
+`adminEventsDetailsEnabled` stores each request's representation with the admin event, which can
+hold personal data and, for some resources, secrets. Leave it off unless you need it.
 
 ### Realm email
 
