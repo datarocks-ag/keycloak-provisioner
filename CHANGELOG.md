@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+_No unreleased changes._
+
+## [1.16.0] — 2026-12-14
+
+Realm event settings, so a realm can store the user and admin events a service
+reads from `/events` and `/admin-events`. Minor: new config fields only. A
+config that loaded under 1.15 loads and behaves the same.
+
 ### Added
 
 - **Realm event settings** — `eventsEnabled`, `eventsExpiration`,
@@ -976,7 +984,8 @@ Initial release.
   (testcontainers-based Keycloak), Trivy scan, GHCR publish, GoReleaser.
 - LICENSE.
 
-[Unreleased]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.2...HEAD
+[Unreleased]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.16.0...HEAD
+[1.16.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.2...v1.16.0
 [1.15.2]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.1...v1.15.2
 [1.15.1]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.15.0...v1.15.1
 [1.15.0]: https://github.com/datarocks-ag/keycloak-provisioner/compare/v1.14.0...v1.15.0
